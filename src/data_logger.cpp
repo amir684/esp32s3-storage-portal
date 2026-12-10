@@ -1,0 +1,540 @@
+#include "data_logger.h"
+#include "config.h"
+#include "event_log.h"
+#include "net.h"
+#include "status_led.h"
+#include "storage.h"
+
+#include <Preferences.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
+#include <esp_timer.h>
+
+namespace DataLogger {
+
+static const char *CSV_HEADER =
+    "datetime,epoch,uptime_s,chip_temp_c,free_heap_kb,free_psram_kb,rssi_dbm,usb_read_kbs,usb_write_kbs,disk_used_pct,"
+    "emmc_read_kbs,emmc_write_kbs,flash_read_kbs,flash_write_kbs\n";
+
+// ---------------- live history (charts) ----------------
+static Sample *s_hist = nullptr;
+static int s_head = 0, s_count = 0;
+static SemaphoreHandle_t s_histMtx;
+
+// ---------------- config ----------------
+static Config s_cfg = {false, LOG_DEFAULT_INTERVAL * 1000, 60, 0, 256, {Storage::USB, Storage::EMMC, Storage::FLASH}};
+
+// slow-changing values, refreshed once per second by tick() and copied into
+// every row (so the fast sampler never touches the temperature sensor / WiFi)
+struct Slow {
+  float tempC;
+  int8_t rssi;
+  float rKBs, wKBs, usedPct;
+  float eRd, eWr, fRd, fWr;
+};
+static volatile Slow s_slow = {};
+static TaskHandle_t s_sampler = nullptr;
+
+// ---------------- RAM buffer ----------------
+static char *s_buf = nullptr;
+static size_t s_len = 0, s_cap = 0;
+static uint32_t s_rows = 0;  // rows currently in RAM
+static SemaphoreHandle_t s_bufMtx;
+static volatile bool s_flushing = false;
+
+// ---------------- flush task + statistics ----------------
+static TaskHandle_t s_task = nullptr;
+static volatile bool s_flushReq = false;
+static SemaphoreHandle_t s_flushDone;
+static uint32_t s_lastFlushMs = 0;    // millis() of last flush (or of buffer start)
+static uint32_t s_lastFlushTs = 0;    // epoch/uptime of last successful flush
+static uint32_t s_lastFlushRows = 0, s_lastFlushBytes = 0, s_lastFlushDur = 0;
+static uint32_t s_flushes = 0, s_dropped = 0, s_ramRowsTotal = 0;
+static uint32_t s_usbRows = 0;
+static uint64_t s_usbBytes = 0;
+static char s_lastFile[40] = "";
+static uint8_t s_lastDrv = Storage::NONE;
+static uint32_t s_drvRows[Storage::COUNT] = {0};
+static char s_lastErr[64] = "";
+
+static uint32_t histCap() { return psramFound() ? HISTORY_POINTS : 120; }
+static uint32_t nowTs() { return Net::timeSynced() ? (uint32_t)time(nullptr) : millis() / 1000; }
+
+// (re)allocate the RAM buffer - caller must hold s_bufMtx and buffer must fit
+static bool allocBuffer(uint32_t kb) {
+  size_t cap = (size_t)kb * 1024;
+  char *nb = (char *)heap_caps_malloc(cap, MALLOC_CAP_SPIRAM);
+  if (!nb) nb = (char *)malloc(cap);
+  if (!nb) return false;
+  if (s_buf) {
+    size_t keep = min(s_len, cap);
+    memcpy(nb, s_buf + (s_len - keep), keep);  // keep the newest data
+    s_len = keep;
+    free(s_buf);
+  }
+  s_buf = nb;
+  s_cap = cap;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+//  RAM -> drive
+// ---------------------------------------------------------------------------
+uint8_t target() {
+  for (uint8_t i = 0; i < 3; i++) {
+    uint8_t d = s_cfg.order[i];
+    if (d < Storage::COUNT && Storage::mounted(d)) return d;
+  }
+  return Storage::NONE;
+}
+
+static FILE *openDay(uint8_t drv, const char *day /* "YYYY-MM-DD" or "" */) {
+  char name[40];
+  if (day[0]) snprintf(name, sizeof(name), LOG_DIR "/log_%s.csv", day);
+  else snprintf(name, sizeof(name), LOG_DIR "/log_nodate.csv");
+  strlcpy(s_lastFile, name, sizeof(s_lastFile));
+  String rp = Storage::realPath(drv, name);
+  struct stat st;
+  bool isNew = stat(rp.c_str(), &st) != 0;
+  FILE *f = fopen(rp.c_str(), "a");
+  if (f && isNew) {
+    fputs(CSV_HEADER, f);
+    EventLog::add(0, "Logger: new file %s on %s", name, Storage::key(drv));
+  }
+  return f;
+}
+
+static void doFlush() {
+  uint8_t drv = target();
+  if (drv == Storage::NONE) return;
+
+  // 1) snapshot the buffer (RAM read)
+  xSemaphoreTake(s_bufMtx, portMAX_DELAY);
+  size_t n = s_len;
+  uint32_t rows = s_rows;
+  char *snap = n ? (char *)heap_caps_malloc(n, MALLOC_CAP_SPIRAM) : nullptr;
+  if (n && !snap) snap = (char *)malloc(n);
+  if (snap) memcpy(snap, s_buf, n);
+  if (snap) s_flushing = true;
+  xSemaphoreGive(s_bufMtx);
+  if (!n) {
+    s_lastFlushMs = millis();
+    return;
+  }
+  if (!snap) {
+    strlcpy(s_lastErr, "out of memory for flush", sizeof(s_lastErr));
+    return;
+  }
+  StatusLed::ramActivity(false);
+
+  // 2) write rows to the target drive, one file per day (row's date)
+  uint32_t t0 = millis();
+  mkdir(Storage::realPath(drv, LOG_DIR).c_str(), 0775);
+  bool ok = true;
+  FILE *f = nullptr;
+  char curDay[11] = "#";
+  size_t pos = 0;
+  while (pos < n && ok) {
+    char *nl = (char *)memchr(snap + pos, '\n', n - pos);
+    size_t lineLen = (nl ? (size_t)(nl - (snap + pos)) + 1 : n - pos);
+    const char *line = snap + pos;
+    char day[11] = "";
+    if (lineLen > 10 && line[4] == '-' && line[7] == '-') {
+      memcpy(day, line, 10);
+      day[10] = 0;
+    }
+    if (strcmp(day, curDay) != 0) {
+      if (f) fclose(f);
+      f = openDay(drv, day);
+      strlcpy(curDay, day, sizeof(curDay));
+      if (!f) {
+        ok = false;
+        break;
+      }
+    }
+    if (fwrite(line, 1, lineLen, f) != lineLen) ok = false;
+    pos += lineLen;
+    if ((pos & 0x3FFF) < lineLen) StatusLed::ramActivity(false);  // keep the RAM-read colour alive on big flushes
+  }
+  if (f) fclose(f);
+  free(snap);
+
+  // 3) remove the written part from RAM (rows added meanwhile stay)
+  xSemaphoreTake(s_bufMtx, portMAX_DELAY);
+  if (ok) {
+    memmove(s_buf, s_buf + n, s_len - n);
+    s_len -= n;
+    s_rows -= rows;
+  }
+  s_flushing = false;
+  xSemaphoreGive(s_bufMtx);
+
+  if (ok) {
+    s_lastFlushDur = millis() - t0;
+    s_lastFlushMs = millis();
+    s_lastFlushTs = nowTs();
+    s_lastFlushRows = rows;
+    s_lastFlushBytes = n;
+    s_flushes++;
+    s_usbRows += rows;
+    s_usbBytes += n;
+    s_lastErr[0] = 0;
+    if (s_lastDrv != drv && s_lastDrv != Storage::NONE)
+      EventLog::add(2, "Logger: writing to %s now (was %s)", Storage::key(drv), Storage::key(s_lastDrv));
+    s_lastDrv = drv;
+    s_drvRows[drv] += rows;
+    Storage::noteIo(drv, true, n);
+    Storage::markDirty(drv);
+    if (rows > 1) EventLog::add(0, "Logger: RAM -> %s %lu rows (%.1f KB) in %lu ms", Storage::key(drv),
+                                (unsigned long)rows, n / 1024.0f, (unsigned long)s_lastFlushDur);
+  } else {
+    snprintf(s_lastErr, sizeof(s_lastErr), "write to %s failed - data kept in RAM", Storage::key(drv));
+    EventLog::add(3, "Logger: %s", s_lastErr);
+  }
+}
+
+static bool flushDue() {
+  if (s_len == 0) return false;
+  if (s_flushReq) return true;
+  if (s_cfg.flushSec == 0) return true;  // direct mode
+  if (millis() - s_lastFlushMs >= s_cfg.flushSec * 1000UL) return true;
+  if (s_cfg.flushKB && s_len >= (size_t)s_cfg.flushKB * 1024) return true;
+  if (s_len >= s_cap * 9 / 10) return true;  // safety: never let the buffer overflow while a drive is present
+  return false;
+}
+
+static void loggerTask(void *) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
+    bool wasReq = s_flushReq;
+    if (flushDue() && target() != Storage::NONE) {
+      s_flushReq = false;
+      doFlush();
+    } else if (wasReq && s_len == 0) {
+      s_flushReq = false;
+      s_lastFlushMs = millis();
+    } else if (wasReq && target() == Storage::NONE) {
+      s_flushReq = false;  // nothing we can do now - data stays in RAM
+    } else {
+      continue;
+    }
+    if (wasReq) xSemaphoreGive(s_flushDone);
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  RAM append
+// ---------------------------------------------------------------------------
+static void appendRow(const char *line) {
+  size_t need = strlen(line);
+  xSemaphoreTake(s_bufMtx, portMAX_DELAY);
+  if (need > s_cap) {
+    xSemaphoreGive(s_bufMtx);
+    return;
+  }
+  if (s_len + need > s_cap) {
+    if (s_flushing) {  // can't move data while it is being written
+      s_dropped++;
+      xSemaphoreGive(s_bufMtx);
+      return;
+    }
+    // drop the oldest rows until the new one fits
+    size_t cut = 0;
+    while (s_len - cut + need > s_cap && cut < s_len) {
+      char *nl = (char *)memchr(s_buf + cut, '\n', s_len - cut);
+      cut = nl ? (size_t)(nl - s_buf) + 1 : s_len;
+      s_dropped++;
+      if (s_rows) s_rows--;
+    }
+    memmove(s_buf, s_buf + cut, s_len - cut);
+    s_len -= cut;
+  }
+  memcpy(s_buf + s_len, line, need);
+  s_len += need;
+  s_rows++;
+  s_ramRowsTotal++;
+  xSemaphoreGive(s_bufMtx);
+  StatusLed::ramActivity(true);
+
+  if (s_cfg.flushSec == 0 || (s_cfg.flushKB && s_len >= (size_t)s_cfg.flushKB * 1024)) xTaskNotifyGive(s_task);
+}
+
+// one CSV row with millisecond timestamps
+static void buildRow(char *out, size_t len) {
+  struct timeval tv;
+  gettimeofday(&tv, nullptr);
+  bool synced = Net::timeSynced();
+  char dt[32] = "-";
+  if (synced) {
+    struct tm t;
+    time_t sec = tv.tv_sec;
+    localtime_r(&sec, &t);
+    size_t n = strftime(dt, sizeof(dt), "%Y-%m-%d %H:%M:%S", &t);
+    snprintf(dt + n, sizeof(dt) - n, ".%03ld", (long)(tv.tv_usec / 1000));
+  }
+  uint64_t upMs = esp_timer_get_time() / 1000;
+  Slow sl;
+  memcpy(&sl, (const void *)&s_slow, sizeof(sl));
+  snprintf(out, len, "%s,%lu,%llu.%03llu,%.1f,%lu,%lu,%d,%.1f,%.1f,%.2f,%.1f,%.1f,%.1f,%.1f\n", dt,
+           (unsigned long)(synced ? tv.tv_sec : upMs / 1000), upMs / 1000, upMs % 1000, sl.tempC,
+           (unsigned long)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned long)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024), sl.rssi, sl.rKBs, sl.wKBs, sl.usedPct,
+           sl.eRd, sl.eWr, sl.fRd, sl.fWr);
+}
+
+// Dedicated sampler: row -> RAM every sampleMs (down to 10 ms = 100 rows/s).
+// Re-configuration notifies this task so a long wait is cut short.
+static void samplerTask(void *) {
+  uint32_t next = millis();
+  for (;;) {
+    if (!s_cfg.en) {
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+      next = millis();
+      continue;
+    }
+    int32_t wait = (int32_t)(next - millis());
+    if (wait > 0 && ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait)) > 0) {
+      next = millis();  // settings changed -> start a fresh schedule now
+      continue;
+    }
+    char line[220];
+    buildRow(line, sizeof(line));
+    appendRow(line);
+    uint32_t period = s_cfg.sampleMs;
+    next += period;
+    // fell far behind (e.g. a long flush blocked the CPU) -> resync instead of bursting
+    if ((int32_t)(millis() - next) > (int32_t)(period * 5 + 50)) next = millis() + period;
+  }
+}
+
+// ---------------------------------------------------------------------------
+void begin() {
+  s_histMtx = xSemaphoreCreateMutex();
+  s_bufMtx = xSemaphoreCreateMutex();
+  s_flushDone = xSemaphoreCreateBinary();
+  s_hist = (Sample *)heap_caps_calloc(HISTORY_POINTS, sizeof(Sample), MALLOC_CAP_SPIRAM);
+  if (!s_hist) s_hist = (Sample *)calloc(120, sizeof(Sample));
+
+  Preferences p;
+  p.begin("logger", true);
+  s_cfg.en = p.getBool("en", false);
+  // "intms" (v1.3+) - migrate the old seconds setting "int"
+  s_cfg.sampleMs = p.isKey("intms") ? p.getUInt("intms") : p.getUInt("int", LOG_DEFAULT_INTERVAL) * 1000;
+  s_cfg.flushSec = p.getUInt("flush", 60);
+  s_cfg.flushKB = p.getUInt("flushkb", 0);
+  s_cfg.maxKB = p.getUInt("maxkb", 256);
+  String ord = p.getString("order", "usb,emmc,flash");
+  p.end();
+  for (uint8_t i = 0; i < 3; i++) s_cfg.order[i] = Storage::NONE;
+  {
+    uint8_t n = 0;
+    int st = 0;
+    while (st <= (int)ord.length() && n < 3) {
+      int c = ord.indexOf(',', st);
+      if (c < 0) c = ord.length();
+      uint8_t id;
+      if (Storage::parse(ord.substring(st, c), id)) s_cfg.order[n++] = id;
+      st = c + 1;
+    }
+    if (!n) s_cfg.order[0] = Storage::USB;
+  }
+  if (!psramFound() && s_cfg.maxKB > 32) s_cfg.maxKB = 32;
+  if (s_cfg.maxKB > LOG_MAX_BUF_KB) s_cfg.maxKB = LOG_MAX_BUF_KB;
+
+  xSemaphoreTake(s_bufMtx, portMAX_DELAY);
+  allocBuffer(s_cfg.maxKB);
+  xSemaphoreGive(s_bufMtx);
+  s_lastFlushMs = millis();
+  xTaskCreatePinnedToCore(loggerTask, "logger", 6144, nullptr, 2, &s_task, 1);
+  xTaskCreatePinnedToCore(samplerTask, "lgsample", 4096, nullptr, 4, &s_sampler, 1);
+}
+
+Sample tick() {
+  Sample s;
+  s.ts = nowTs();
+  s.tempC = temperatureRead();
+  s.heapKB = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
+  s.psramKB = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024;
+  s.rssi = (int8_t)Net::rssi();
+  s.rKBs = Storage::readKBs(Storage::USB);
+  s.wKBs = Storage::writeKBs(Storage::USB);
+  s.eRd = Storage::readKBs(Storage::EMMC);
+  s.eWr = Storage::writeKBs(Storage::EMMC);
+  s.fRd = Storage::readKBs(Storage::FLASH);
+  s.fWr = Storage::writeKBs(Storage::FLASH);
+  uint8_t t = target();
+  s.usedPct = Storage::usedPct(t == Storage::NONE ? Storage::USB : t);
+
+  // hand the slow values to the fast sampler task
+  Slow sl = {s.tempC, s.rssi, s.rKBs, s.wKBs, s.usedPct, s.eRd, s.eWr, s.fRd, s.fWr};
+  memcpy((void *)&s_slow, &sl, sizeof(sl));
+  s.bufKB = s_len / 1024.0f;
+
+  xSemaphoreTake(s_histMtx, portMAX_DELAY);
+  uint32_t cap = histCap();
+  s_hist[s_head] = s;
+  s_head = (s_head + 1) % cap;
+  if (s_count < (int)cap) s_count++;
+  xSemaphoreGive(s_histMtx);
+  return s;
+}
+
+void sampleToJson(const Sample &s, JsonObject o) {
+  o["t"] = s.ts;
+  o["temp"] = roundf(s.tempC * 10) / 10;
+  o["heap"] = s.heapKB;
+  o["psram"] = s.psramKB;
+  o["rssi"] = s.rssi;
+  o["rd"] = roundf(s.rKBs * 10) / 10;
+  o["wr"] = roundf(s.wKBs * 10) / 10;
+  o["used"] = roundf(s.usedPct * 100) / 100;
+  o["buf"] = roundf(s.bufKB * 100) / 100;
+  o["erd"] = roundf(s.eRd * 10) / 10;
+  o["ewr"] = roundf(s.eWr * 10) / 10;
+  o["frd"] = roundf(s.fRd * 10) / 10;
+  o["fwr"] = roundf(s.fWr * 10) / 10;
+}
+
+void historyToJson(JsonArray arr, uint32_t maxPoints) {
+  xSemaphoreTake(s_histMtx, portMAX_DELAY);
+  uint32_t cap = histCap();
+  uint32_t n = min((uint32_t)s_count, maxPoints);
+  int start = (s_head - (int)n + (int)cap) % (int)cap;
+  for (uint32_t i = 0; i < n; i++) {
+    const Sample &s = s_hist[(start + i) % cap];
+    // compact array form: [t,temp,heap,psram,rssi,rd,wr,used,buf,erd,ewr,frd,fwr]
+    JsonArray a = arr.add<JsonArray>();
+    a.add(s.ts);
+    a.add(roundf(s.tempC * 10) / 10);
+    a.add(s.heapKB);
+    a.add(s.psramKB);
+    a.add(s.rssi);
+    a.add(roundf(s.rKBs * 10) / 10);
+    a.add(roundf(s.wKBs * 10) / 10);
+    a.add(roundf(s.usedPct * 100) / 100);
+    a.add(roundf(s.bufKB * 100) / 100);
+    a.add(roundf(s.eRd * 10) / 10);
+    a.add(roundf(s.eWr * 10) / 10);
+    a.add(roundf(s.fRd * 10) / 10);
+    a.add(roundf(s.fWr * 10) / 10);
+  }
+  xSemaphoreGive(s_histMtx);
+}
+
+Config config() { return s_cfg; }
+bool enabled() { return s_cfg.en; }
+
+void configure(const Config &in) {
+  Config c = in;
+  c.sampleMs = constrain(c.sampleMs, 10UL, 3600000UL);
+  c.flushSec = constrain(c.flushSec, 0UL, 86400UL);
+  c.maxKB = constrain(c.maxKB, 8UL, psramFound() ? (unsigned long)LOG_MAX_BUF_KB : 32UL);
+  if (c.flushKB >= c.maxKB) c.flushKB = c.maxKB * 3 / 4;
+
+  if (c.en != s_cfg.en) EventLog::add(1, "Data logger %s", c.en ? "started" : "stopped");
+  if (c.maxKB != s_cfg.maxKB) {
+    if (s_len > (size_t)c.maxKB * 1024) flushNow(true);  // try to save before shrinking
+    xSemaphoreTake(s_bufMtx, portMAX_DELAY);
+    if (!s_flushing && !allocBuffer(c.maxKB)) c.maxKB = s_cfg.maxKB;
+    xSemaphoreGive(s_bufMtx);
+  }
+  bool stopping = s_cfg.en && !c.en;
+  s_cfg = c;
+  if (s_sampler) xTaskNotifyGive(s_sampler);  // restart the sampling schedule now
+  if (stopping) flushNow(false);              // write what is left
+
+  EventLog::add(0, "Logger config: row every %lu ms, RAM->drive %s%lus, at %lu KB, buffer %lu KB",
+                (unsigned long)c.sampleMs, c.flushSec ? "every " : "direct ", (unsigned long)c.flushSec,
+                (unsigned long)c.flushKB, (unsigned long)c.maxKB);
+  Preferences p;
+  p.begin("logger", false);
+  p.putBool("en", c.en);
+  p.putUInt("intms", c.sampleMs);
+  p.putUInt("flush", c.flushSec);
+  p.putUInt("flushkb", c.flushKB);
+  p.putUInt("maxkb", c.maxKB);
+  String ord;
+  for (uint8_t i = 0; i < 3; i++)
+    if (c.order[i] < Storage::COUNT) ord += String(ord.length() ? "," : "") + Storage::key(c.order[i]);
+  p.putString("order", ord);
+  p.end();
+  xTaskNotifyGive(s_task);
+}
+
+bool flushNow(bool wait, uint32_t timeoutMs) {
+  if (!s_task) return false;
+  xSemaphoreTake(s_flushDone, 0);  // clear stale signal
+  s_flushReq = true;
+  xTaskNotifyGive(s_task);
+  if (!wait) return true;
+  bool done = xSemaphoreTake(s_flushDone, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
+  return done && s_len == 0;
+}
+
+void clearBuffer() {
+  xSemaphoreTake(s_bufMtx, portMAX_DELAY);
+  if (!s_flushing) {
+    EventLog::add(2, "Logger: RAM buffer cleared (%lu rows discarded)", (unsigned long)s_rows);
+    s_len = 0;
+    s_rows = 0;
+  }
+  xSemaphoreGive(s_bufMtx);
+  s_lastFlushMs = millis();
+}
+
+String bufferTail(uint32_t rows) {
+  String out;
+  xSemaphoreTake(s_bufMtx, portMAX_DELAY);
+  if (s_len) {
+    // walk backwards to find the start of the last N rows
+    size_t start = s_len - 1;  // last char is '\n'
+    uint32_t found = 0;
+    while (start > 0) {
+      if (s_buf[start - 1] == '\n' && ++found >= rows) break;
+      start--;
+    }
+    out.reserve(s_len - start + 1);
+    out.concat(s_buf + start, s_len - start);
+  }
+  xSemaphoreGive(s_bufMtx);
+  StatusLed::ramActivity(false);
+  return out;
+}
+
+void statusToJson(JsonObject o) {
+  o["en"] = s_cfg.en;
+  o["intms"] = s_cfg.sampleMs;
+  o["flush"] = s_cfg.flushSec;
+  o["flushkb"] = s_cfg.flushKB;
+  o["maxkb"] = s_cfg.maxKB;
+  o["ramRows"] = s_rows;
+  o["ramBytes"] = (uint32_t)s_len;
+  o["cap"] = (uint32_t)s_cap;
+  o["flushing"] = (bool)s_flushing;
+  uint32_t el = (millis() - s_lastFlushMs) / 1000;
+  o["next"] = (s_cfg.flushSec && s_len) ? (el >= s_cfg.flushSec ? 0 : s_cfg.flushSec - el) : 0;
+  o["sinceFlush"] = el;
+  o["flushes"] = s_flushes;
+  o["lastTs"] = s_lastFlushTs;
+  o["lastRows"] = s_lastFlushRows;
+  o["lastBytes"] = s_lastFlushBytes;
+  o["lastMs"] = s_lastFlushDur;
+  o["dropped"] = s_dropped;
+  o["ramTotal"] = s_ramRowsTotal;
+  o["rows"] = s_usbRows;
+  o["usbBytes"] = s_usbBytes;
+  o["file"] = s_lastFile;
+  uint8_t t = target();
+  o["waiting"] = s_len > 0 && t == Storage::NONE;
+  o["target"] = t == Storage::NONE ? "" : Storage::key(t);
+  o["lastDrv"] = s_lastDrv == Storage::NONE ? "" : Storage::key(s_lastDrv);
+  JsonArray ord = o["order"].to<JsonArray>();
+  for (uint8_t i = 0; i < 3; i++)
+    if (s_cfg.order[i] < Storage::COUNT) ord.add(Storage::key(s_cfg.order[i]));
+  JsonObject dr = o["drvRows"].to<JsonObject>();
+  for (uint8_t i = 0; i < Storage::COUNT; i++) dr[Storage::key(i)] = s_drvRows[i];
+  if (s_lastErr[0]) o["err"] = s_lastErr;
+}
+
+}  // namespace DataLogger

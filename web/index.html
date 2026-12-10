@@ -1,0 +1,1244 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<title>ESP32-S3 USB Portal</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💾</text></svg>">
+<style>
+:root{
+  --bg:#0b1020;--bg2:#0f1630;--card:rgba(255,255,255,.045);--card2:rgba(255,255,255,.075);--line:rgba(255,255,255,.09);
+  --tx:#e8ecff;--tx2:#9aa4c7;--tx3:#6b7499;--acc:#6c8cff;--acc2:#a66bff;--ok:#2fd27a;--warn:#ffb020;--err:#ff4d6a;--cy:#22d3ee;--or:#ff8a1f;
+  --sh:0 10px 30px rgba(0,0,0,.35);--r:16px;
+}
+:root[data-theme=light]{
+  --bg:#eef1f8;--bg2:#e4e8f3;--card:rgba(255,255,255,.85);--card2:#fff;--line:rgba(10,20,60,.10);
+  --tx:#141a33;--tx2:#4b557a;--tx3:#8a93b5;--sh:0 8px 24px rgba(20,30,80,.10);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:"Segoe UI",system-ui,-apple-system,Arial,"Noto Sans Hebrew",sans-serif;background:var(--bg);color:var(--tx);
+  background-image:radial-gradient(1200px 600px at 100% -10%,rgba(108,140,255,.18),transparent 60%),radial-gradient(900px 500px at -10% 110%,rgba(166,107,255,.15),transparent 60%);
+  background-attachment:fixed;font-size:14px}
+a{color:var(--acc)}
+button,input,select,textarea{font:inherit;color:inherit}
+.ltr{direction:ltr;unicode-bidi:embed;display:inline-block}td.ltr{display:table-cell;text-align:right}
+.mono{font-family:ui-monospace,Consolas,monospace}
+.muted{color:var(--tx2)}.dim{color:var(--tx3)}
+/* layout */
+.app{display:flex;min-height:100vh}
+.side{width:230px;flex:none;padding:18px 14px;border-left:1px solid var(--line);background:rgba(0,0,0,.12);position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:6px}
+:root[data-theme=light] .side{background:rgba(255,255,255,.5)}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 16px}
+.brand .logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:grid;place-items:center;font-size:20px;box-shadow:0 6px 18px rgba(108,140,255,.45)}
+.brand b{font-size:15px;display:block}.brand small{color:var(--tx3);font-size:11px}
+.nav{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;cursor:pointer;color:var(--tx2);border:0;background:none;text-align:right;width:100%;transition:.15s}
+.nav:hover{background:var(--card);color:var(--tx)}
+.nav.on{background:linear-gradient(90deg,rgba(108,140,255,.0),rgba(108,140,255,.22));color:var(--tx);box-shadow:inset -3px 0 0 var(--acc)}
+.nav .ic{width:22px;text-align:center;font-size:16px}
+.side .foot{margin-top:auto;font-size:11px;color:var(--tx3);padding:8px}
+.main{flex:1;min-width:0;padding:20px 26px 40px}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}
+.top h1{font-size:22px;margin:0;font-weight:700}
+.top .sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:12px;color:var(--tx2);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--tx3);display:inline-block}
+.dot.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)}.dot.err{background:var(--err);box-shadow:0 0 10px var(--err)}.dot.warn{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card2);cursor:pointer;transition:.15s;white-space:nowrap}
+.btn:hover{border-color:var(--acc);transform:translateY(-1px)}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.btn.pri{background:linear-gradient(135deg,var(--acc),var(--acc2));border:0;color:#fff;box-shadow:0 6px 16px rgba(108,140,255,.35)}
+.btn.dan{background:rgba(255,77,106,.12);border-color:rgba(255,77,106,.4);color:var(--err)}
+.btn.sm{padding:5px 9px;font-size:12px;border-radius:8px}
+.btn.ic{padding:6px 8px}
+.page{display:none;animation:fade .25s}
+.page.on{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.grid{display:grid;gap:16px}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.span2{grid-column:span 2}.span3{grid-column:span 3}.span4{grid-column:1/-1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;box-shadow:var(--sh);backdrop-filter:blur(10px);min-width:0}
+.card h3{margin:0 0 12px;font-size:14px;color:var(--tx2);font-weight:600;display:flex;align-items:center;gap:8px}
+.card h3 .sp{flex:1}
+.kpi .v{font-size:26px;font-weight:700;letter-spacing:-.5px}
+.kpi .v small{font-size:13px;color:var(--tx2);font-weight:500}
+.kpi .s{font-size:12px;color:var(--tx3);margin-top:4px}
+.kpi .row{display:flex;align-items:center;gap:12px}
+.kpi .ico{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:var(--card2);flex:none}
+.bar{height:8px;border-radius:99px;background:rgba(127,127,127,.18);overflow:hidden}
+.bar>i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--ok),var(--warn),var(--err));background-size:300% 100%;transition:width .5s}
+/* drive hero */
+.hero{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.usbart{width:112px;height:112px;flex:none;position:relative}
+.usbart svg{width:100%;height:100%}
+.hero .info{flex:1;min-width:220px}
+.hero .t{font-size:20px;font-weight:700;margin-bottom:4px}
+.tags{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.tag{font-size:11px;padding:3px 8px;border-radius:6px;background:var(--card2);border:1px solid var(--line);color:var(--tx2)}
+.donut{width:150px;height:150px;flex:none;position:relative}
+.donut .c{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
+.donut .c b{font-size:24px;display:block}.donut .c small{color:var(--tx3);font-size:11px}
+.empty{padding:30px;text-align:center;color:var(--tx3)}
+.empty .big{font-size:46px;margin-bottom:8px;opacity:.7}
+/* virtual LED */
+.vled{width:64px;height:64px;border-radius:50%;background:#111;border:3px solid rgba(255,255,255,.12);transition:background .08s,box-shadow .08s;flex:none;position:relative}
+.vled:after{content:"";position:absolute;top:10px;right:14px;width:16px;height:10px;border-radius:50%;background:rgba(255,255,255,.45);filter:blur(2px)}
+.vled.big{width:130px;height:130px}
+.vled.big:after{top:20px;right:28px;width:30px;height:18px}
+/* charts */
+canvas.chart{width:100%;height:190px;display:block}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--tx2);margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-left:5px;vertical-align:-1px}
+/* table / files */
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{font-weight:600;color:var(--tx3);font-size:12px;text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;cursor:pointer;user-select:none}
+.tbl td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tbl tr:hover td{background:rgba(127,127,160,.07)}
+.tbl tr.sel td{background:rgba(108,140,255,.13)}
+.fname{display:flex;align-items:center;gap:10px;cursor:pointer;min-width:0}
+.fname .fi{font-size:20px;width:26px;text-align:center;flex:none}
+.fname span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acts{display:flex;gap:4px;justify-content:flex-end;opacity:.55;transition:.15s}
+tr:hover .acts{opacity:1}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.crumbs{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:13px;direction:ltr;background:var(--card2);padding:6px 10px;border-radius:10px;border:1px solid var(--line);flex:1;min-width:200px}
+.crumbs a{cursor:pointer;color:var(--tx2);text-decoration:none;padding:2px 6px;border-radius:6px}
+.crumbs a:hover{background:var(--card);color:var(--tx)}
+.crumbs .sep{color:var(--tx3)}
+.input{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;outline:none;min-width:0}
+.input:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(108,140,255,.2)}
+.drop{position:relative}
+.drop.over:after{content:"⬆ שחרר כאן להעלאה לכונן";position:absolute;inset:0;background:rgba(108,140,255,.15);border:2px dashed var(--acc);border-radius:var(--r);display:grid;place-items:center;font-size:20px;font-weight:700;color:var(--acc);z-index:5}
+.uplist{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.up{display:flex;align-items:center;gap:10px;font-size:12px;background:var(--card2);padding:6px 10px;border-radius:10px;border:1px solid var(--line)}
+.up .bar{flex:1}
+.up .bar>i{background:linear-gradient(90deg,var(--acc),var(--acc2))}
+/* switch */
+.sw{position:relative;width:36px;height:20px;flex:none;display:inline-block;min-width:0!important;cursor:pointer}
+.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;border-radius:99px;background:rgba(127,127,127,.35);transition:.2s;cursor:pointer}
+.sw span:before{content:"";position:absolute;width:14px;height:14px;right:3px;top:3px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.sw input:checked+span{background:var(--ok);box-shadow:0 0 10px rgba(47,210,122,.45)}
+.sw input:checked+span:before{transform:translateX(-16px)}
+.sw input:focus-visible+span{outline:2px solid var(--acc);outline-offset:2px}
+.frow{display:flex;align-items:center;gap:10px;margin:10px 0;flex-wrap:wrap}
+.frow>label:first-child{min-width:120px;color:var(--tx2)}
+.seg.sm button{padding:5px 11px;font-size:12.5px}
+.lgnow{font-size:12.5px;padding:8px 12px;border-radius:10px;background:rgba(47,210,122,.10);border:1px solid rgba(47,210,122,.25);margin-bottom:6px;line-height:1.6}
+.lgnow.off{background:var(--card2);border-color:var(--line);color:var(--tx3)}
+#lgRamOpts{transition:opacity .2s}
+#lgRamOpts.off{opacity:.35;pointer-events:none}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;font-size:13px}
+.kv div:nth-child(odd){color:var(--tx3)}
+.kv div:nth-child(even){font-weight:500;word-break:break-all}
+/* events */
+.ev{display:flex;gap:10px;padding:7px 4px;border-bottom:1px solid var(--line);font-size:12.5px;align-items:flex-start}
+.ev:last-child{border:0}
+.ev .tm{color:var(--tx3);white-space:nowrap;font-size:11px;direction:ltr;min-width:62px}
+.ev .lv{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:none}
+.ev .msg{direction:ltr;text-align:left;flex:1;word-break:break-word}
+.lv0{background:var(--acc)}.lv1{background:var(--ok)}.lv2{background:var(--warn)}.lv3{background:var(--err)}
+.scroll{max-height:330px;overflow:auto}
+/* gauges */
+.gauges{display:flex;gap:20px;justify-content:center;flex-wrap:wrap}
+.gauge{text-align:center}
+.gauge svg{width:170px;height:110px}
+.gauge b{display:block;font-size:22px;margin-top:-34px}
+.gauge small{color:var(--tx3)}
+/* led page */
+.swatches{display:flex;gap:8px;flex-wrap:wrap}
+.swatch{width:34px;height:34px;border-radius:10px;cursor:pointer;border:2px solid transparent;transition:.15s}
+.swatch:hover{transform:scale(1.1);border-color:#fff}
+.seg{display:inline-flex;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px;flex-wrap:wrap}
+.seg button{border:0;background:none;padding:7px 14px;border-radius:9px;cursor:pointer;color:var(--tx2)}
+.seg button.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff}
+input[type=range]{accent-color:var(--acc);width:220px}
+input[type=color]{width:52px;height:38px;border:0;background:none;padding:0;cursor:pointer}
+.legendled{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.legendled div{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:var(--card2);font-size:12.5px}
+.legendled i{width:16px;height:16px;border-radius:50%;flex:none}
+/* logger pipeline */
+.pipe{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pbox{flex:1;min-width:110px;text-align:center;padding:14px 10px;border-radius:14px;background:var(--card2);border:1px solid var(--line);transition:box-shadow .25s,border-color .25s}
+.pbox.wide{flex:2;min-width:180px}
+.pbox .pic{font-size:26px}
+.pbox b{display:block;margin:4px 0 2px}
+.pbox small{color:var(--tx3);font-size:11.5px}
+.pbox.flash{box-shadow:0 0 0 2px var(--fc),0 0 24px var(--fc)}
+.parrow{display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--tx3);font-size:20px;min-width:44px}
+.parrow small{font-size:11px}
+.bar.ram>i{background:linear-gradient(90deg,#8a2bff,#ff2acf)}
+.actc{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:var(--card2)}
+.actc input[type=color]{width:40px;height:30px}
+@keyframes blink{50%{opacity:.15}}
+@keyframes strobe{0%,49%{background:#ff5000}50%,100%{background:#ff0078}}
+@keyframes rainbow{0%{filter:hue-rotate(0)}100%{filter:hue-rotate(360deg)}}
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(5,8,20,.65);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
+.modal.on{display:flex;animation:fade .2s}
+.mbox{background:var(--bg2);border:1px solid var(--line);border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.5);width:min(900px,100%);max-height:90vh;display:flex;flex-direction:column;overflow:hidden}
+.mbox.sm{width:min(460px,100%)}
+.mhead{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.mhead b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mbody{padding:18px;overflow:auto;flex:1}
+.mfoot{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-start}
+.prev img,.prev video{max-width:100%;max-height:70vh;display:block;margin:auto;border-radius:10px}
+.prev pre{direction:ltr;text-align:left;white-space:pre-wrap;word-break:break-word;font-size:12.5px;margin:0}
+textarea.editor{width:100%;height:60vh;direction:ltr;text-align:left;font-family:ui-monospace,Consolas,monospace;font-size:13px;background:#060914;color:#d6e2ff;border:1px solid var(--line);border-radius:10px;padding:12px;resize:vertical;tab-size:2;line-height:1.5}
+:root[data-theme=light] textarea.editor{background:#fbfcff;color:#1a2040}
+.csvt{font-size:12px;direction:ltr}
+.csvt td,.csvt th{padding:4px 8px;text-align:left}
+/* toast */
+.toasts{position:fixed;bottom:18px;left:18px;display:flex;flex-direction:column;gap:8px;z-index:99}
+.toast{background:var(--bg2);border:1px solid var(--line);border-right:4px solid var(--acc);padding:10px 14px;border-radius:12px;box-shadow:var(--sh);min-width:240px;animation:fade .2s;font-size:13px}
+.toast.ok{border-right-color:var(--ok)}.toast.err{border-right-color:var(--err)}.toast.warn{border-right-color:var(--warn)}
+.hide{display:none!important}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:4px 10px;border-radius:99px;background:var(--card2);border:1px solid var(--line);font-size:12px;cursor:pointer}
+.chip.on{border-color:var(--acc);color:var(--acc)}
+.mobilebar{display:none}
+/* ---- multi-drive ---- */
+.drvgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.dtile{background:var(--card2);border-radius:14px;padding:12px 14px;border:1px solid var(--line);min-width:0}
+.dtile.off{opacity:.6}
+.dtile .hd{display:flex;align-items:center;gap:8px;font-weight:600}
+.dtile .nm{font-size:12px;color:var(--tx3);margin:3px 0 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dtile .io{display:flex;gap:12px;font-size:12px;color:var(--tx2);margin-top:7px;flex-wrap:wrap}
+.dtile .bar>i,.hbar>i{background:linear-gradient(90deg,var(--acc),var(--acc2))}
+.hbar.g>i{background:linear-gradient(90deg,var(--ok),#9be15d)}.hbar.w>i{background:linear-gradient(90deg,var(--warn),#ff7a1f)}.hbar.r>i{background:linear-gradient(90deg,var(--err),#ff7a1f)}
+.orb{width:74px;height:74px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:32px;background:var(--card2);border:2px solid var(--line);transition:.3s}
+.orb.ok{border-color:var(--ok);box-shadow:0 0 28px rgba(47,210,122,.45)}.orb.warn{border-color:var(--warn);box-shadow:0 0 24px rgba(255,176,32,.35)}.orb.err{border-color:var(--err);box-shadow:0 0 24px rgba(255,77,106,.35)}
+.orb.busy{animation:orbp .8s infinite alternate}@keyframes orbp{to{box-shadow:0 0 40px rgba(108,140,255,.8);border-color:var(--acc)}}
+.stat3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0}
+.stat3 div{background:var(--card2);border-radius:12px;padding:10px;text-align:center}.stat3 b{display:block;font-size:20px}.stat3 span{color:var(--tx3);font-size:12px}
+.ordlist{display:flex;flex-direction:column;gap:6px;flex:1;min-width:220px}
+.orow{display:flex;align-items:center;gap:8px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:5px 10px;font-size:13px}
+.orow.off{opacity:.5}.orow .num{width:20px;height:20px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:11px;flex:none}
+.orow.off .num{background:var(--tx3)}.orow .sp{flex:1}.orow .btn{padding:2px 8px}
+.brow{display:grid;grid-template-columns:170px 1fr 120px 90px;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.brow .bbars{display:flex;flex-direction:column;gap:6px}.brow .bl{display:flex;align-items:center;gap:8px;font-size:12px}.brow .bl .bar{flex:1;height:10px}
+.brow .bl span{width:52px;color:var(--tx3)}.brow .note{font-size:11px;color:var(--tx3);margin-top:3px}
+.wire td:nth-child(1),.wire td:nth-child(3){font-weight:600}
+.addr{display:flex;align-items:center;gap:8px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:7px 10px;margin:6px 0;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.addr span{flex:1;direction:ltr;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.steps{margin:6px 0 0;padding-inline-start:20px;line-height:1.9;font-size:13px;color:var(--tx2)}
+.steps code,.muted code{background:var(--card2);padding:1px 6px;border-radius:6px;direction:ltr;unicode-bidi:embed;font-size:12px;word-break:break-all}
+.cmd{display:block;text-align:left;margin:4px 0;padding:6px 8px!important;user-select:all}
+.pcbig{display:flex;gap:16px;align-items:center}
+@media(max-width:760px){.drvgrid{grid-template-columns:1fr}.brow{grid-template-columns:1fr}}
+@media(max-width:1100px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:1fr 1fr}.span3{grid-column:1/-1}}
+@media(max-width:760px){
+  .side{position:fixed;right:-260px;z-index:40;transition:.25s;background:var(--bg2)}
+  .side.open{right:0;box-shadow:var(--sh)}
+  .mobilebar{display:inline-flex}
+  .main{padding:14px 14px 40px}
+  .g4,.g3,.g2{grid-template-columns:1fr}.span2,.span3{grid-column:auto}
+  .hide-m{display:none}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ============ SIDEBAR ============ -->
+  <aside class="side" id="side">
+    <div class="brand"><div class="logo">💽</div><div><b>Storage Portal</b><small class="ltr">USB · eMMC · Flash</small></div></div>
+    <button class="nav on" data-p="dash"><span class="ic">📊</span>לוח בקרה</button>
+    <button class="nav" data-p="drive"><span class="ic">🔌</span>כונן USB</button>
+    <button class="nav" data-p="emmc"><span class="ic">🧩</span>שבב eMMC</button>
+    <button class="nav" data-p="files"><span class="ic">🗂️</span>מנהל קבצים</button>
+    <button class="nav" data-p="bench"><span class="ic">🏁</span>השוואה ובריאות</button>
+    <button class="nav" data-p="pc"><span class="ic">💻</span>גישה מהמחשב</button>
+    <button class="nav" data-p="logger"><span class="ic">📈</span>לוגר נתונים</button>
+    <button class="nav" data-p="led"><span class="ic">💡</span>נורית RGB</button>
+    <button class="nav" data-p="sys"><span class="ic">⚙️</span>מערכת והגדרות</button>
+    <div class="foot">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><div class="vled" id="sideLed" style="width:22px;height:22px;border-width:2px"></div><span>LED חי מהלוח</span></div>
+      <button class="btn sm" id="themeBtn">🌓 ערכת נושא</button>
+      <div style="margin-top:10px" class="ltr" id="footVer">fw -</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="top">
+      <button class="btn ic mobilebar" id="menuBtn">☰</button>
+      <h1 id="pageTitle">לוח בקרה</h1>
+      <div class="sp"></div>
+      <span class="pill"><span class="dot" id="wsDot"></span><span id="wsTxt">מתחבר…</span></span>
+      <span class="pill hide-m"><span>📶</span><span id="topWifi" class="ltr">-</span></span>
+      <span class="pill" style="cursor:pointer" onclick="go('bench')"><span>💽</span><span id="topDrv">-</span></span>
+      <span class="pill hide-m"><span>🕒</span><span id="topClock" class="ltr">-</span></span>
+    </div>
+
+    <!-- ============ DASHBOARD ============ -->
+    <section class="page on" id="p-dash">
+      <div class="grid g4">
+        <div class="card span2">
+          <h3>🔌 כונן USB<span class="sp"></span><span class="pill" id="dStat"><span class="dot"></span>-</span></h3>
+          <div id="dHeroEmpty" class="empty"><div class="big">🔌</div>לא מחובר כונן.<br><span class="dim">חבר דיסק און קי ליציאת ה-USB (OTG) בלוח</span><br><button class="btn sm rescanBtn" style="margin-top:12px">🔄 סרוק מחדש את יציאת ה-USB</button></div>
+          <div id="dHero" class="hero hide">
+            <div class="donut"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" fill="none" stroke="rgba(127,127,127,.18)" stroke-width="14"/><circle id="dDonut" cx="60" cy="60" r="50" fill="none" stroke="url(#gUse)" stroke-width="14" stroke-linecap="round" stroke-dasharray="0 400" transform="rotate(-90 60 60)" style="transition:stroke-dasharray .6s"/><defs><linearGradient id="gUse"><stop offset="0" stop-color="#6c8cff"/><stop offset="1" stop-color="#a66bff"/></linearGradient></defs></svg>
+              <div class="c"><div><b id="dPct">0%</b><small>בשימוש</small></div></div></div>
+            <div class="info">
+              <div class="t ltr" id="dName">-</div>
+              <div class="tags" id="dTags"></div>
+              <div class="kv" style="margin-top:6px">
+                <div>פנוי</div><div id="dFree" class="ltr">-</div>
+                <div>בשימוש</div><div id="dUsed" class="ltr">-</div>
+                <div>נפח כולל</div><div id="dTotal" class="ltr">-</div>
+                <div>מחובר</div><div id="dSince">-</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card kpi">
+          <h3>💡 נורית הסטטוס</h3>
+          <div class="row"><div class="vled" id="dashLed"></div><div><div class="v" id="ledState" style="font-size:18px">-</div><div class="s" id="ledMode">-</div></div></div>
+          <div class="s" style="margin-top:12px">⚡ מהבהב בצבע שונה לכל כונן ולכל פעולה – ראה דף הנורית</div>
+        </div>
+        <div class="card kpi">
+          <h3>⚡ פעילות עכשיו (KB/s)</h3>
+          <div class="v" style="font-size:20px"><small>USB</small> <span class="ltr">↓<span id="kRd">0</span> ↑<span id="kWr">0</span></span></div>
+          <div class="v" style="font-size:20px;margin-top:4px"><small>eMMC</small> <span class="ltr">↓<span id="kERd">0</span> ↑<span id="kEWr">0</span></span></div>
+          <div class="s">פלאש ↑<span id="kFWr" class="ltr">0</span> · USB סה״כ <span id="kTot" class="ltr">-</span></div>
+        </div>
+
+        <div class="card kpi"><div class="row"><div class="ico">🌡️</div><div><div class="v"><span id="kTemp">-</span><small>°C</small></div><div class="s">טמפ׳ שבב</div></div></div></div>
+        <div class="card kpi"><div class="row"><div class="ico">🧠</div><div><div class="v"><span id="kHeap">-</span><small>KB</small></div><div class="s">RAM פנוי · PSRAM <span id="kPsram" class="ltr">-</span></div></div></div></div>
+        <div class="card kpi"><div class="row"><div class="ico">📶</div><div><div class="v"><span id="kRssi" class="ltr">-</span><small>dBm</small></div><div class="s" id="kWifi">-</div></div></div></div>
+        <div class="card kpi"><div class="row"><div class="ico">⏱️</div><div><div class="v" id="kUp" style="font-size:20px">-</div><div class="s">זמן פעולה · לוגר <span id="kLog">-</span></div></div></div></div>
+
+        <div class="card span4">
+          <h3>💽 כל הכוננים<span class="sp"></span><button class="btn sm" onclick="go('bench')">השוואה ובריאות ←</button></h3>
+          <div class="drvgrid" id="dDrives"></div>
+        </div>
+        <div class="card span2">
+          <h3>📶 קצב העברה (KB/s)<span class="sp"></span><span class="dim" style="font-size:11px">10 דקות אחרונות</span></h3>
+          <canvas class="chart" id="cIo"></canvas>
+          <div class="legend"><span><i style="background:#22d3ee"></i>USB קריאה</span><span><i style="background:#ff8a1f"></i>USB כתיבה</span><span><i style="background:#00e08a"></i>eMMC קריאה</span><span><i style="background:#ffc400"></i>eMMC כתיבה</span><span><i style="background:#ff0060"></i>פלאש כתיבה</span></div>
+        </div>
+        <div class="card span2">
+          <h3>🌡️ טמפרטורה וזיכרון</h3>
+          <canvas class="chart" id="cSys"></canvas>
+          <div class="legend"><span><i style="background:#ff6b8b"></i>טמפ׳ °C</span><span><i style="background:#2fd27a"></i>RAM פנוי KB</span></div>
+        </div>
+        <div class="card span4">
+          <h3>📜 אירועים אחרונים<span class="sp"></span><button class="btn sm" onclick="go('sys')">הכל ←</button></h3>
+          <div class="scroll" id="evMini" style="max-height:220px"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ DRIVE ============ -->
+    <section class="page" id="p-drive">
+      <div class="grid g3">
+        <div class="card span2">
+          <h3>🔎 זיהוי התקן</h3>
+          <div id="drEmpty" class="empty"><div class="big">🔌</div>ממתין לכונן…<br><span class="dim">הנורית נושמת בכחול כשאין כונן</span><br><button class="btn sm rescanBtn" style="margin-top:12px">🔄 סרוק מחדש את יציאת ה-USB</button></div>
+          <div id="drInfo" class="hide">
+            <div class="hero" style="margin-bottom:16px">
+              <div class="usbart"><svg viewBox="0 0 120 120"><defs><linearGradient id="gU" x1="0" x2="1"><stop offset="0" stop-color="#6c8cff"/><stop offset="1" stop-color="#a66bff"/></linearGradient></defs><rect x="38" y="6" width="44" height="30" rx="4" fill="#c9d1ea"/><rect x="48" y="14" width="8" height="8" fill="#556"/><rect x="64" y="14" width="8" height="8" fill="#556"/><rect x="28" y="34" width="64" height="80" rx="14" fill="url(#gU)"/><circle cx="60" cy="88" r="9" fill="rgba(255,255,255,.85)" id="usbArtLed"/><text x="60" y="64" fill="#fff" font-size="13" text-anchor="middle" font-weight="700">USB</text></svg></div>
+              <div class="info"><div class="t ltr" id="drName">-</div><div class="tags" id="drTags"></div><div class="muted" id="drErr"></div></div>
+            </div>
+            <div class="kv" id="drKv"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>🛠️ פעולות כונן</h3>
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <button class="btn" id="bEject">⏏️ הוצאה בטוחה</button>
+            <button class="btn" id="bMount">🔁 טען מחדש (Mount)</button>
+            <button class="btn rescanBtn" id="bRescan" title="ניתוק וחיבור מחדש בתוכנה – כשהכונן מחובר אבל לא זוהה">🔄 סרוק מחדש USB</button>
+            <div class="frow" style="margin:0"><input class="input ltr" id="labelIn" maxlength="11" placeholder="LABEL" style="flex:1;width:100px"><button class="btn" id="bLabel">🏷️ שנה תווית</button></div>
+            <button class="btn dan" id="bFormat">🧨 פרמוט FAT32…</button>
+            <div class="dim" style="font-size:12px;line-height:1.6">נתמך: FAT / FAT32 בלבד (לא exFAT/NTFS).<br>כוננים מעל 32GB מגיעים בדרך כלל ב-exFAT – יש לפרמט ל-FAT32.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>🚀 בדיקת מהירות</h3>
+          <div class="gauges">
+            <div class="gauge"><svg viewBox="0 0 170 110"><path d="M15 95 A70 70 0 0 1 155 95" fill="none" stroke="rgba(127,127,127,.2)" stroke-width="14" stroke-linecap="round"/><path id="gW" d="M15 95 A70 70 0 0 1 155 95" fill="none" stroke="var(--or)" stroke-width="14" stroke-linecap="round" stroke-dasharray="0 300" style="transition:stroke-dasharray .6s"/></svg><b class="ltr" id="gWv">-</b><small>MB/s כתיבה</small></div>
+            <div class="gauge"><svg viewBox="0 0 170 110"><path d="M15 95 A70 70 0 0 1 155 95" fill="none" stroke="rgba(127,127,127,.2)" stroke-width="14" stroke-linecap="round"/><path id="gR" d="M15 95 A70 70 0 0 1 155 95" fill="none" stroke="var(--cy)" stroke-width="14" stroke-linecap="round" stroke-dasharray="0 300" style="transition:stroke-dasharray .6s"/></svg><b class="ltr" id="gRv">-</b><small>MB/s קריאה</small></div>
+          </div>
+          <div class="frow"><label style="min-width:auto">גודל:</label><div class="seg" id="spSize"><button data-v="4">4MB</button><button data-v="16" class="on">16MB</button><button data-v="64">64MB</button></div></div>
+          <div class="bar" style="margin:10px 0"><i id="spBar" style="width:0;background:linear-gradient(90deg,var(--or),var(--cy))"></i></div>
+          <div style="display:flex;align-items:center;gap:10px"><button class="btn pri" id="bSpeed">▶ הרץ בדיקה</button><span class="muted" id="spTxt"></span></div>
+          <div class="dim" style="font-size:11px;margin-top:8px">ESP32-S3 הוא USB Full-Speed (12Mbit/s) – המקסימום התיאורטי ~1.2MB/s. הבדיקה גם משווה כל בייט. השוואה לכל הכוננים: <a href="#bench" onclick="go('bench')">השוואה ובריאות</a></div>
+        </div>
+        <div class="card span2">
+          <h3>🧩 ניתוח תוכן<span class="sp"></span><div class="seg sm" id="anDrv"><button data-v="usb" class="on">💾 USB</button><button data-v="emmc">🧩 eMMC</button><button data-v="flash">🔲 פלאש</button></div><button class="btn sm" id="bAnalyze">🔍 נתח</button></h3>
+          <div id="anEmpty" class="empty" style="padding:16px">לחץ "נתח" כדי לסרוק את כל הכונן לפי סוגי קבצים</div>
+          <div id="anRes" class="hide" style="display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start">
+            <div class="donut" style="width:170px;height:170px"><svg viewBox="0 0 120 120" id="anDonut"></svg><div class="c"><div><b id="anFiles">0</b><small>קבצים</small></div></div></div>
+            <div style="flex:1;min-width:200px"><div id="anLeg" class="legendled" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))"></div><div class="muted" id="anSum" style="margin-top:10px;font-size:12px"></div></div>
+            <div style="flex-basis:100%"><h3 style="margin-top:6px">🐘 הקבצים הגדולים ביותר</h3><table class="tbl" id="anBig"></table></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ eMMC ============ -->
+    <section class="page" id="p-emmc">
+      <div class="grid g3">
+        <div class="card span2">
+          <h3>🧩 מצב השבב<span class="sp"></span><span class="muted" style="font-size:12px;font-weight:500">פעיל</span><label class="sw"><input type="checkbox" id="emEn"><span></span></label></h3>
+          <div class="hero"><div class="orb" id="emOrb">🧩</div><div class="info"><div class="t" id="emTitle">-</div><div class="muted" id="emSub"></div><div style="color:var(--err);font-size:12.5px;margin-top:4px" id="emErr"></div></div></div>
+          <div class="toolbar" style="margin:16px 0 0">
+            <button class="btn pri" data-em="probe">🔍 זיהוי מחדש</button>
+            <button class="btn" data-em="mount">📂 Mount</button>
+            <button class="btn" data-em="unmount">⏏️ Unmount</button>
+            <button class="btn" onclick="openDrive('emmc')">🗂️ קבצים</button>
+            <button class="btn dan" id="emFormat">🧨 פרמוט FAT32…</button>
+          </div>
+        </div>
+        <div class="card"><h3>📦 נפח</h3><div id="emSpace" class="empty" style="padding:14px">אין mount</div></div>
+        <div class="card"><h3>🪪 פרטי השבב</h3><div class="kv" id="emInfo"><div>מצב</div><div>השבב עוד לא זוהה</div></div></div>
+        <div class="card"><h3>❤️ בריאות ושחיקה (EXT_CSD)</h3><div id="emHealth" class="dim">אין נתונים</div></div>
+        <div class="card"><h3>🔬 נתונים מתקדמים (EXT_CSD)</h3><div id="emAdv" class="dim">אין נתונים</div><div class="frow" style="margin-top:10px"><button class="btn sm" data-em="probe">🔄 קרא מחדש</button><a class="btn sm" style="text-decoration:none" href="/api/emmc/extcsd" download="emmc_ext_csd.txt">⬇️ EXT_CSD מלא</a></div></div>
+        <div class="card">
+          <h3>🚀 מהירות + אימות</h3>
+          <div class="stat3"><div><b class="ltr" id="emSpW">-</b><span>כתיבה MB/s</span></div><div><b class="ltr" id="emSpR">-</b><span>קריאה MB/s</span></div><div><b id="emSpV">-</b><span>אימות</span></div></div>
+          <div class="frow"><div class="seg sm" id="emSpSize"><button data-v="4">4MB</button><button data-v="16" class="on">16MB</button><button data-v="32">32MB</button></div><button class="btn pri sm" id="emSpeed">▶ בדוק</button></div>
+          <div class="bar" style="margin:8px 0"><i id="emSpBar" style="width:0;background:linear-gradient(90deg,#ffc400,#00e08a)"></i></div>
+          <div class="muted" id="emSpTxt" style="font-size:12px"></div>
+        </div>
+        <div class="card span2">
+          <h3>⚙️ חיבור והגדרות</h3>
+          <div class="frow"><label>תדר שעון</label><select class="input" id="emFreq"></select><span class="dim" style="font-size:12px">נבדק בלי שגיאות עד 40MHz עם חוטים של 7 ס״מ</span></div>
+          <div class="frow"><label>פינים</label>CLK <input class="input ltr emPin" type="number" id="emClk" style="width:64px"> CMD <input class="input ltr emPin" type="number" id="emCmd" style="width:64px"> D0 <input class="input ltr emPin" type="number" id="emD0" style="width:64px"><button class="btn sm" id="emPins">💾 שמור</button></div>
+          <div class="dim" style="font-size:12px">מותר: 1, 2, 4–18, 21, 38–42, 47 (לא 0,3,45,46 strapping · 19,20 USB · 26–37 flash/PSRAM · 43,44 UART · 48 LED)</div>
+          <table class="tbl wire" style="margin-top:12px">
+            <thead><tr><th>כדור</th><th>אות</th><th>לאן</th><th>תוספת</th></tr></thead>
+            <tbody>
+              <tr><td>M6</td><td>CLK</td><td class="ltr">GPIO<span id="wClk">4</span></td><td>חוט קצר</td></tr>
+              <tr><td>M5</td><td>CMD</td><td class="ltr">GPIO<span id="wCmd">5</span></td><td>10k ל-3.3V</td></tr>
+              <tr><td>A3</td><td>DAT0</td><td class="ltr">GPIO<span id="wD0">6</span></td><td>10k ל-3.3V</td></tr>
+              <tr><td>E6</td><td>VCC</td><td>3.3V</td><td>4.7µF + 0.1µF</td></tr>
+              <tr><td>C6</td><td>VCCQ</td><td>3.3V</td><td>2.2µF + 0.1µF</td></tr>
+              <tr><td>E7 / C4</td><td>VSS / VSSQ</td><td>GND</td><td></td></tr>
+              <tr><td>C2</td><td>VDDi</td><td>—</td><td>רק 1µF ל-GND – לא למתח!</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3>💡 למה eMMC?</h3>
+          <div class="muted" style="font-size:13px;line-height:1.8">
+            🔒 מולחם – לא נופל ולא זז מרעידות<br>⚡ פי 3–4 מהר מה-USB של ה-S3 (גם ב-1-bit)<br>🧠 בקר פנימי: פיזור שחיקה, ECC, בלוקים רזרביים<br>❤️ מדווח בעצמו כמה נשחק<br>📌 רק 3 GPIO + 3.3V
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FILES ============ -->
+    <section class="page" id="p-files">
+      <div class="card drop" id="dropZone">
+        <div class="toolbar">
+          <div class="seg" id="fDrives"><button data-v="usb">💾 USB</button><button data-v="emmc">🧩 eMMC</button><button data-v="flash">🔲 פלאש פנימי</button></div>
+          <span class="muted" id="fDrvInfo" style="font-size:12px"></span>
+        </div>
+        <div class="toolbar">
+          <button class="btn ic" id="fUp" title="תיקייה למעלה">⬆️</button>
+          <button class="btn ic" id="fRef" title="רענן">🔄</button>
+          <div class="crumbs" id="crumbs"></div>
+          <input class="input" id="fFilter" placeholder="🔎 סינון / Enter לחיפוש בכל הכונן הנבחר" style="width:260px">
+        </div>
+        <div class="toolbar">
+          <button class="btn pri" id="fUpload">⬆ העלאת קבצים</button>
+          <button class="btn" id="fMkdir">📁 תיקייה חדשה</button>
+          <button class="btn" id="fNew">📝 קובץ חדש</button>
+          <button class="btn dan hide" id="fDelSel">🗑️ מחק נבחרים (<span id="selN">0</span>)</button>
+          <span class="sp" style="flex:1"></span>
+          <span class="frow" style="margin:0;gap:6px"><span class="muted" style="font-size:12px">קבצים מוסתרים</span><label class="sw"><input type="checkbox" id="fHidden"><span></span></label></span>
+          <input type="file" id="fInput" multiple class="hide">
+        </div>
+        <div class="uplist" id="upList"></div>
+        <div id="searchBox" class="hide card" style="margin-bottom:12px;background:var(--card2)"><h3>🔎 תוצאות חיפוש: <span id="sQ" class="ltr"></span><span class="sp"></span><button class="btn sm" onclick="$('#searchBox').classList.add('hide')">✕</button></h3><div id="sRes" class="scroll"></div></div>
+        <div id="fEmpty" class="empty hide"><div class="big">🔌</div><span id="fEmptyTxt">הכונן לא מחובר</span></div>
+        <div style="overflow-x:auto">
+          <table class="tbl" id="fTbl">
+            <thead><tr><th style="width:28px"><input type="checkbox" id="fAll"></th><th data-s="n">שם</th><th data-s="s" class="hide-m">גודל</th><th data-s="t" class="hide-m">שונה</th><th></th></tr></thead>
+            <tbody id="fBody"></tbody>
+          </table>
+        </div>
+        <div class="dim" id="fFoot" style="margin-top:10px;font-size:12px"></div>
+      </div>
+    </section>
+
+    <!-- ============ LOGGER ============ -->
+    <section class="page" id="p-logger">
+      <div class="grid g3">
+        <div class="card">
+          <h3>🧾 הגדרות לוגר<span class="sp"></span><span class="muted" style="font-size:12px;font-weight:500">רישום</span><label class="sw"><input type="checkbox" id="lgEn"><span></span></label></h3>
+          <div class="lgnow" id="lgNow">-</div>
+          <div class="frow"><label>מצב כתיבה</label><div class="seg sm" id="lgMode"><button data-v="ram">🧠 אגירה ב-RAM</button><button data-v="direct">⚡ ישיר לכונן</button></div></div>
+          <div class="frow" style="align-items:flex-start"><label>💽 יעד כתיבה<br><small class="dim" style="font-weight:400">לפי סדר עדיפות</small></label><div class="ordlist" id="lgOrder"></div></div>
+          <div class="frow"><label>📝 שורה חדשה כל</label><input class="input ltr lgIn" type="number" id="lgInt" min="1" style="width:76px"><select class="input lgIn" id="lgIntU"><option value="1">מילישניות</option><option value="1000">שניות</option><option value="60000">דקות</option></select></div>
+          <div id="lgRamOpts">
+            <div class="frow"><label>💾 כתיבה לכונן כל</label><input class="input ltr lgIn" type="number" id="lgFlush" min="1" style="width:76px"><select class="input lgIn" id="lgUnit"><option value="1">שניות</option><option value="60">דקות</option><option value="3600">שעות</option></select></div>
+            <div class="frow"><label>📦 או כשהבאפר מגיע ל</label><input class="input ltr lgIn" type="number" id="lgFkb" min="0" style="width:76px"><span class="muted">KB <span class="dim">(0 = כבוי)</span></span></div>
+            <div class="frow"><label>🧠 גודל באפר RAM</label><input class="input ltr lgIn" type="number" id="lgMax" min="8" max="4096" style="width:76px"><span class="muted">KB</span></div>
+          </div>
+          <div class="chips" style="margin:10px 0" id="lgPresets">
+            <span class="chip" data-p="10,30,0,2048" title="100 שורות בשנייה, כתיבה כל 30 שניות">🚀 טורבו 10ms</span>
+            <span class="chip" data-p="100,60,0,1024" title="10 שורות בשנייה, כתיבה כל דקה">⚡ מהיר 100ms</span>
+            <span class="chip" data-p="1000,0,0,256">✍️ ישיר</span>
+            <span class="chip" data-p="1000,60,0,256">⏱️ כל דקה</span>
+            <span class="chip" data-p="5000,600,0,512">🌿 כל 10 דק׳</span>
+            <span class="chip" data-p="10000,3600,0,1024">🔋 כל שעה</span>
+            <span class="chip" data-p="60000,21600,0,1024">🗓️ כל 6 שעות</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" id="lgSave">💾 שמור הגדרות</button><button class="btn sm hide" id="lgCancel">↺ בטל שינויים</button><span id="lgDirty" style="font-size:12px;color:var(--warn)"></span></div>
+          <div class="dim" id="lgEst" style="font-size:12px;margin-top:12px;line-height:1.7"></div>
+        </div>
+        <div class="card span2">
+          <h3>🔀 RAM ← → כונן · זרימת הנתונים<span class="sp"></span><span class="pill" id="lgState"><span class="dot"></span>-</span></h3>
+          <div class="pipe">
+            <div class="pbox" id="pbSample"><div class="pic">📡</div><b>דגימה</b><small id="pSampleTxt">-</small></div>
+            <div class="parrow" id="paIn">⟵</div>
+            <div class="pbox wide" id="pbRam"><div class="pic">🧠</div><b>באפר RAM</b>
+              <div class="bar ram" style="margin:8px 0 4px"><i id="pRamBar" style="width:0"></i></div>
+              <small class="ltr" id="pRamTxt">-</small>
+            </div>
+            <div class="parrow" id="paOut"><svg viewBox="0 0 44 44" width="44" height="44"><circle cx="22" cy="22" r="18" fill="none" stroke="rgba(127,127,127,.2)" stroke-width="4"/><circle id="pRing" cx="22" cy="22" r="18" fill="none" stroke="var(--or)" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 120" transform="rotate(-90 22 22)"/></svg><small class="ltr" id="pNext">-</small></div>
+            <div class="pbox" id="pbUsb"><div class="pic" id="pDrvIc">💾</div><b id="pDrvName">כונן</b><small id="pUsbTxt">-</small></div>
+          </div>
+          <div class="kv" style="margin-top:14px">
+            <div>כתיבה אחרונה לכונן</div><div id="lgLast">-</div>
+            <div>קובץ</div><div id="lgFile" class="ltr mono">-</div>
+            <div>כונן יעד עכשיו</div><div id="lgTarget">-</div>
+            <div>שורות בכונן (מאז אתחול)</div><div id="lgRows">0</div>
+            <div>לפי כונן</div><div id="lgDrvRows">-</div>
+            <div>שורות נזרקו (באפר מלא)</div><div id="lgDrop">0</div>
+          </div>
+          <div id="lgWarn" class="hide" style="margin-top:10px;padding:8px 12px;border-radius:10px;background:rgba(255,176,32,.12);color:var(--warn);font-size:12.5px"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+            <button class="btn pri" id="lgFlushNow">💾 כתוב עכשיו לכונן</button>
+            <button class="btn" id="lgPeek">👁️ הצג תוכן הבאפר</button>
+            <button class="btn dan" id="lgClear">🗑️ נקה באפר</button>
+          </div>
+        </div>
+        <div class="card span3">
+          <h3>📈 היסטוריה חיה<span class="sp"></span><div class="chips" id="lvChips"></div></h3>
+          <canvas class="chart" id="cLive" style="height:240px"></canvas>
+        </div>
+        <div class="card span3">
+          <h3>📂 קבצי לוג בכל הכוננים<span class="sp"></span><button class="btn sm" id="lgRef">🔄</button></h3>
+          <div id="lgFiles"></div>
+          <div id="lgPlotBox" class="hide" style="margin-top:14px">
+            <h3>📊 <span id="lgPlotName" class="ltr"></span><span class="sp"></span><div class="chips" id="lgCols"></div></h3>
+            <canvas class="chart" id="cLog" style="height:280px"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ LED ============ -->
+    <section class="page" id="p-led">
+      <div class="grid g3">
+        <div class="card" style="display:flex;flex-direction:column;align-items:center;gap:14px;justify-content:center">
+          <div class="vled big" id="bigLed"></div>
+          <div class="muted">מראה חי של ה-WS2812 בלוח (GPIO<span id="ledPin">48</span>)</div>
+          <div class="chips"><span class="chip" data-fx="locate">📍 אתר אותי</span><span class="chip" data-fx="party">🎉 מסיבה</span><span class="chip" data-fx="connect">🌈 חיבור</span><span class="chip" data-fx="disconnect">🚨 ניתוק</span></div>
+        </div>
+        <div class="card span2">
+          <h3>🎛️ שליטה</h3>
+          <div class="frow"><label>מצב</label><div class="seg" id="ledModes"><button data-m="auto">🤖 אוטומטי</button><button data-m="manual">🎨 ידני</button><button data-m="rainbow">🌈 קשת</button><button data-m="off">⚫ כבוי</button></div></div>
+          <div class="frow"><label>בהירות</label><input type="range" id="ledBr" min="0" max="255"><span id="ledBrV" class="ltr">-</span></div>
+          <div class="frow"><label>צבע ידני</label><input type="color" id="ledCol"><div class="swatches" id="swatches"></div></div>
+          <div class="frow"><label>צבע לפי תפוסה</label><label class="sw"><input type="checkbox" id="ledUse"><span></span></label><span class="dim" style="font-size:12px">ירוק = ריק → צהוב → אדום = מלא</span></div>
+        </div>
+        <div class="card span3">
+          <h3>⚡ צבעי פעילות (מצב אוטומטי)<span class="sp"></span><label class="frow" style="margin:0;gap:8px;font-size:12px"><span class="muted">הצג פעילות RAM</span><span class="sw"><input type="checkbox" id="ledShowRam"><span></span></span></label></h3>
+          <div class="legendled" id="actColors">
+            <div class="actc"><input type="color" data-k="c_ur"><span>💾 קריאה מ-USB<br><small class="dim">הבהוב</small></span></div>
+            <div class="actc"><input type="color" data-k="c_uw"><span>💾 כתיבה ל-USB<br><small class="dim">סטרובו מהיר</small></span></div>
+            <div class="actc"><input type="color" data-k="c_rr"><span>🧠 קריאה מ-RAM<br><small class="dim">פולס דועך (כתיבה לכונן / הצגה)</small></span></div>
+            <div class="actc"><input type="color" data-k="c_rw"><span>🧠 כתיבה ל-RAM<br><small class="dim">פולס דועך (כל שורת לוג)</small></span></div>
+            <div class="actc"><input type="color" data-k="c_er"><span>🧩 קריאה מ-eMMC<br><small class="dim">הבהוב</small></span></div>
+            <div class="actc"><input type="color" data-k="c_ew"><span>🧩 כתיבה ל-eMMC<br><small class="dim">סטרובו מהיר</small></span></div>
+            <div class="actc"><input type="color" data-k="c_fr"><span>🔲 קריאה מפלאש פנימי<br><small class="dim">הבהוב</small></span></div>
+            <div class="actc"><input type="color" data-k="c_fw"><span>🔲 כתיבה לפלאש פנימי<br><small class="dim">סטרובו מהיר</small></span></div>
+          </div>
+          <div class="dim" style="font-size:12px;margin-top:10px">כשכמה פעולות קורות יחד (למשל קריאה מ-RAM + כתיבה ל-USB בזמן שמירה) הנורית מתחלפת ביניהן במהירות. <button class="btn sm" id="actReset">↺ ברירת מחדל</button></div>
+        </div>
+        <div class="card span3">
+          <h3>📖 מקרא – מצב אוטומטי</h3>
+          <div class="legendled">
+            <div><i style="background:#0040ff;animation:blink 3s infinite"></i>אין USB ואין eMMC – נשימה כחולה</div>
+            <div><i style="background:#aa00ff;animation:blink 2.6s infinite"></i>מצב הגדרה (AP) – נשימה סגולה</div>
+            <div><i style="background:#ffc800;animation:blink .4s infinite"></i>כונן זוהה – טוען…</div>
+            <div><i style="background:linear-gradient(90deg,red,orange,yellow,lime,cyan,blue,violet);animation:rainbow 1s linear infinite"></i>חיבור כונן – סיבוב קשת</div>
+            <div><i style="background:#00ff28"></i>USB או eMMC מוכן – ירוק קבוע</div>
+            <div><i class="lgc" data-k="c_ur" style="animation:blink .09s infinite"></i>קריאה מ-USB – הבהוב</div>
+            <div><i class="lgc" data-k="c_uw" style="animation:blink .06s infinite"></i>כתיבה ל-USB – סטרובו מהיר</div>
+            <div><i class="lgc" data-k="c_rr" style="animation:blink .5s infinite"></i>קריאה מ-RAM – פולס</div>
+            <div><i class="lgc" data-k="c_rw" style="animation:blink .5s infinite"></i>כתיבה ל-RAM – פולס</div>
+            <div><i class="lgc" data-k="c_er" style="animation:blink .09s infinite"></i>קריאה מ-eMMC – הבהוב</div>
+            <div><i class="lgc" data-k="c_ew" style="animation:blink .06s infinite"></i>כתיבה ל-eMMC – סטרובו</div>
+            <div><i class="lgc" data-k="c_fw" style="animation:blink .06s infinite"></i>כתיבה לפלאש פנימי – סטרובו</div>
+            <div><i style="background:#ff0000;animation:blink .6s infinite"></i>שגיאה / ניתוק – אדום מהבהב</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ BENCH + HEALTH ============ -->
+    <section class="page" id="p-bench">
+      <div class="grid g3">
+        <div class="card span3">
+          <h3>🏁 השוואת מהירות ואמינות<span class="sp"></span><div class="seg sm" id="bnSize"><button data-v="4">4MB</button><button data-v="16" class="on">16MB</button><button data-v="32">32MB</button></div><button class="btn pri sm" id="bnAll">▶ הרץ על כל הכוננים</button></h3>
+          <div class="muted" style="font-size:12.5px">כל בדיקה כותבת קובץ עם תבנית ידועה, קוראת אותו בחזרה ומשווה כל בייט – כך רואים גם מהירות וגם אם החיבור אמין. בפלאש הפנימי הבדיקה מוגבלת לפי המקום הפנוי.</div>
+          <div class="bar" style="margin:12px 0 4px"><i id="bnBar" style="width:0;background:linear-gradient(90deg,var(--acc),var(--acc2))"></i></div>
+          <div class="muted" id="bnTxt" style="font-size:12px"></div>
+          <div id="bnRes"></div>
+        </div>
+        <div class="card span3"><h3>❤️ בריאות ושחיקה לכל כונן</h3><div class="drvgrid" id="bnHealth"></div></div>
+        <div class="card span3"><h3>📜 היסטוריית בדיקות<span class="sp"></span><span class="dim" style="font-size:11px">נשמרת בדפדפן הזה</span><button class="btn sm" id="bnClr">🗑️</button></h3><div style="overflow-x:auto"><table class="tbl" id="bnHist"></table></div></div>
+      </div>
+    </section>
+
+    <!-- ============ PC ACCESS ============ -->
+    <section class="page" id="p-pc">
+      <div class="grid g3">
+        <div class="card span3" id="pcBanner" style="display:none"></div>
+        <div class="card span2">
+          <h3>🔌 אפשרות 1 · eMMC + פלאש פנימי ככונני USB במחשב</h3>
+          <div class="pcbig"><div class="orb" id="pcOrb">💻</div><div class="info"><div class="t" id="pcTitle">-</div><div class="muted" id="pcSub"></div></div></div>
+          <div class="toolbar" style="margin:16px 0 4px"><button class="btn pri" id="pcGo">🔌 חבר למחשב</button><button class="btn" id="pcBack">↩️ חזור למצב רגיל</button></div>
+          <ol class="steps" id="pcSteps"></ol>
+        </div>
+        <div class="card">
+          <h3>ℹ️ איך זה עובד</h3>
+          <div class="muted" style="font-size:12.5px;line-height:1.8">
+            ליציאת ה-USB של ה-S3 יש בקר אחד: או <b>Host</b> (דיסק און קי מחובר אליה) או <b>Device</b> (היא עצמה דיסק און קי למחשב) – לא שניהם יחד.<br>
+            במצב מחשב ה-ESP <b>לא</b> פותח את ה-FAT של ה-eMMC והפלאש (שני "בעלים" לאותה מערכת קבצים = השחתה), ורק מעביר סקטורים. הלוגר שומר בינתיים שורות ב-RAM וכותב אותן כשחוזרים.<br>
+            🔲 הפלאש הפנימי: FAT מעל שכבת פיזור שחיקה – כתיבה איטית (~50–100KB/s), קריאה מהירה.<br>
+            ⚡ מהירות: עד ~1MB/s (USB Full-Speed 12Mbit/s).<br>
+            החלפת מצב = אתחול (~5 שניות). הבחירה נשמרת גם אחרי כיבוי.
+          </div>
+        </div>
+
+        <div class="card span2">
+          <h3>🌐 אפשרות 2 · כונן רשת (WebDAV) – כל הכוננים, בלי כבל<span class="sp"></span><span class="muted" style="font-size:12px;font-weight:500">פעיל</span><label class="sw"><input type="checkbox" id="davEn"><span></span></label></h3>
+          <div id="davAddrs"></div>
+          <div style="font-weight:600;margin-top:12px">🪟 Windows – מיפוי כונן רשת</div>
+          <ol class="steps">
+            <li>סייר הקבצים ← <b>מחשב זה</b> ← <b>⋯</b> ← <b>מפה כונן רשת</b></li>
+            <li>בשדה "תיקייה" הדבק כתובת מלמעלה (כל הכוננים, או כונן אחד בלבד) וסמן "התחבר מחדש בכניסה"</li>
+            <li>אם <code>esp-usb.local</code> לא עובד – השתמש בכתובת עם ה-IP</li>
+          </ol>
+          <div style="font-weight:600;margin-top:10px">🍎 macOS / 🐧 Linux</div>
+          <div class="muted" style="font-size:12.5px">Finder ← Go ← Connect to Server (⌘K) · Linux: <code>davs</code>/<code>dav://</code> בסייר הקבצים, או <code>davfs2</code></div>
+        </div>
+        <div class="card">
+          <h3>📊 פעילות WebDAV</h3>
+          <div class="kv" id="davKv"></div>
+          <div class="muted" style="font-size:12px;margin-top:12px;line-height:1.7">
+            ⚠️ Windows מגביל הורדה ל-50MB לקובץ. להסרה (פעם אחת, כמנהל):<br>
+            <code class="cmd">reg add HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters /v FileSizeLimitInBytes /t REG_DWORD /d 0xffffffff /f</code><br>ואז <code class="cmd">net stop webclient && net start webclient</code><br>
+            🔓 אין סיסמה – כמו הפורטל, כל מי שברשת יכול לגשת.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SYSTEM ============ -->
+    <section class="page" id="p-sys">
+      <div class="grid g3">
+        <div class="card"><h3>🧬 מידע מערכת</h3><div class="kv" id="sysKv"></div><div class="frow" style="margin-top:12px"><button class="btn sm" onclick="openEditor('/system/events.log',false,'flash')">📜 יומן אירועים קבוע</button><button class="btn sm" onclick="openEditor('/system/events.log.old',false,'flash')">📜 יומן קודם</button></div><div class="dim" style="font-size:11.5px;margin-top:6px">נשמר בפלאש הפנימי ושורד אתחול: אתחולים (כולל סיבה – קריסה/נפילת מתח), אזהרות, שגיאות, ושורת סיכום כל שעה.</div></div>
+        <div class="card">
+          <h3>📶 WiFi</h3>
+          <div class="kv" id="wifiKv"></div>
+          <div class="frow" style="margin-top:14px"><button class="btn" id="wScan">🔍 סרוק רשתות</button></div>
+          <div id="wNets" class="chips" style="margin-bottom:10px"></div>
+          <div class="frow"><input class="input ltr" id="wSsid" placeholder="SSID" style="flex:1"></div>
+          <div class="frow"><input class="input ltr" id="wPass" type="password" placeholder="Password" style="flex:1"></div>
+          <div class="frow"><button class="btn pri" id="wSave">💾 התחבר ושמור</button><button class="btn dan sm" id="wForget">שכח רשת</button></div>
+        </div>
+        <div class="card">
+          <h3>🔄 עדכון קושחה (OTA)</h3>
+          <div class="dim" style="font-size:12px;margin-bottom:10px">בחר קובץ <span class="ltr mono">firmware.bin</span> מתוך <span class="ltr mono">.pio/build/…</span></div>
+          <input type="file" id="otaFile" accept=".bin" class="input" style="width:100%">
+          <div class="bar" style="margin:12px 0"><i id="otaBar" style="width:0;background:linear-gradient(90deg,var(--acc),var(--acc2))"></i></div>
+          <button class="btn pri" id="otaBtn">⬆ עדכן</button>
+          <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+          <button class="btn dan" id="rebootBtn">🔁 הפעל מחדש</button>
+        </div>
+        <div class="card span3"><h3>📜 יומן אירועים<span class="sp"></span><button class="btn sm" id="evRef">🔄</button></h3><div class="scroll" id="evAll" style="max-height:480px"></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- modal -->
+<div class="modal" id="modal"><div class="mbox" id="mbox"><div class="mhead"><b id="mTitle">-</b><button class="btn sm" id="mClose">✕</button></div><div class="mbody" id="mBody"></div><div class="mfoot" id="mFoot"></div></div></div>
+<div class="toasts" id="toasts"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const S={st:null,hist:[],path:"/",items:[],sort:{k:"n",d:1},sel:new Set(),evc:-1,ws:null,lastEvc:-1,liveKeys:["rd","wr"],page:"dash"};
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function fmtB(b){b=+b||0;const u=["B","KB","MB","GB","TB"];let i=0;while(b>=1024&&i<4){b/=1024;i++}return (i?b.toFixed(b<10?2:b<100?1:0):b)+" "+u[i]}
+function fmtDur(s){s=Math.floor(s);const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60),x=s%60;return d?`${d}י ${h}ש`:h?`${h}:${String(m).padStart(2,"0")}:${String(x).padStart(2,"0")}`:`${m}:${String(x).padStart(2,"0")}`}
+function fmtTs(t){if(!t)return"-";if(t>1.6e9){const d=new Date(t*1000);return d.toLocaleDateString("he-IL")+" "+d.toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"})}return"+"+fmtDur(t)}
+function fmtTm(t){if(t>1.6e9)return new Date(t*1000).toLocaleTimeString("he-IL");return"+"+fmtDur(t)}
+function toast(msg,type=""){const d=document.createElement("div");d.className="toast "+type;d.textContent=msg;$("#toasts").appendChild(d);setTimeout(()=>d.remove(),3800)}
+async function api(path,params,method){
+  let url=path,opt={method:method||(params?"POST":"GET")};
+  if(params){const b=new URLSearchParams(params);if(opt.method==="GET")url+="?"+b;else{opt.body=b}}
+  const r=await fetch(url,opt);let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok||j.ok===false)throw new Error(j.error||("HTTP "+r.status));return j}
+const get=(p,q)=>api(p+(q?"?"+new URLSearchParams(q):""));
+
+/* ---------- navigation ---------- */
+const titles={dash:"לוח בקרה",drive:"כונן USB",emmc:"שבב eMMC",files:"מנהל קבצים",bench:"השוואה ובריאות",pc:"גישה מהמחשב",logger:"לוגר נתונים",led:"נורית RGB",sys:"מערכת והגדרות"};
+const DRV={usb:{n:"כונן USB",s:"USB",i:"💾",c:"#22d3ee"},emmc:{n:"שבב eMMC",s:"eMMC",i:"🧩",c:"#00e08a"},flash:{n:"פלאש פנימי",s:"פלאש",i:"🔲",c:"#5078ff"}};
+const DRVK=["usb","emmc","flash"];
+const drvOf=k=>(S.drives||[]).find(d=>d.id===k);
+const drvUp=k=>!!drvOf(k)?.mounted;
+try{S.drv=localStorage.drv||"usb"}catch(e){S.drv="usb"}
+if(!DRV[S.drv])S.drv="usb";
+function go(p){S.page=p;$$(".nav").forEach(n=>n.classList.toggle("on",n.dataset.p===p));$$(".page").forEach(n=>n.classList.toggle("on",n.id==="p-"+p));$("#pageTitle").textContent=titles[p];$("#side").classList.remove("open");location.hash=p;
+  if(p==="files")loadDir(S.path);if(p==="logger"){lgReset();loadLogFiles()}if(p==="sys")loadEvents();if(p==="bench")renderBenchHealth();drawAll()}
+function openDrive(k){setDrive(k);go("files")}
+$$(".nav").forEach(n=>n.onclick=()=>go(n.dataset.p));
+$("#menuBtn").onclick=()=>$("#side").classList.toggle("open");
+function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.theme=t}catch(e){}drawAll()}
+$("#themeBtn").onclick=()=>setTheme(document.documentElement.dataset.theme==="light"?"dark":"light");
+try{if(localStorage.theme)document.documentElement.dataset.theme=localStorage.theme}catch(e){}
+
+/* ---------- charts (tiny canvas engine) ---------- */
+function chart(cv,series,opt={}){
+  if(!cv||!cv.offsetParent)return;
+  const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  cv.width=w*dpr;cv.height=h*dpr;const c=cv.getContext("2d");c.scale(dpr,dpr);c.clearRect(0,0,w,h);
+  const cs=getComputedStyle(document.documentElement),grid=cs.getPropertyValue("--line"),tx=cs.getPropertyValue("--tx3");
+  const L=46,R=opt.r2?46:10,T=10,B=22,pw=w-L-R,ph=h-T-B;
+  const axes=[{},{}];
+  series.forEach(s=>{const a=axes[s.axis||0];s.data.forEach(v=>{if(v==null||isNaN(v))return;a.min=Math.min(a.min??v,v);a.max=Math.max(a.max??v,v)})});
+  axes.forEach((a,i)=>{if(a.min==null){a.min=0;a.max=1}if(opt.zero&&i===0)a.min=Math.min(0,a.min);if(a.max===a.min){a.max+=1;a.min-=opt.zero?0:1}const pad=(a.max-a.min)*.1;a.max+=pad;if(!(opt.zero&&i===0))a.min-=pad});
+  c.font="10px system-ui";c.fillStyle=tx;c.strokeStyle=grid;c.lineWidth=1;c.textAlign="right";
+  for(let i=0;i<=4;i++){const y=T+ph*i/4;c.beginPath();c.moveTo(L,y);c.lineTo(w-R,y);c.stroke();
+    const v=axes[0].max-(axes[0].max-axes[0].min)*i/4;c.fillText(nice(v),L-6,y+3);
+    if(opt.r2&&series.some(s=>s.axis)){const v2=axes[1].max-(axes[1].max-axes[1].min)*i/4;c.textAlign="left";c.fillText(nice(v2),w-R+6,y+3);c.textAlign="right"}}
+  const n=Math.max(...series.map(s=>s.data.length),2);
+  if(opt.labels){c.textAlign="center";const k=Math.max(1,Math.floor(n/6));for(let i=0;i<n;i+=k){const x=L+pw*i/(n-1);c.fillText(opt.labels[i]??"",x,h-6)}}
+  series.forEach(s=>{const a=axes[s.axis||0];const xy=i=>[L+pw*i/(n-1),T+ph*(1-(s.data[i]-a.min)/(a.max-a.min))];
+    c.beginPath();let st=false;s.data.forEach((v,i)=>{if(v==null||isNaN(v))return;const[x,y]=xy(i);st?c.lineTo(x,y):(c.moveTo(x,y),st=true)});
+    c.strokeStyle=s.color;c.lineWidth=2;c.lineJoin="round";c.stroke();
+    if(s.fill!==false&&st){c.lineTo(L+pw*(s.data.length-1)/(n-1),T+ph);c.lineTo(L,T+ph);c.closePath();const g=c.createLinearGradient(0,T,0,T+ph);g.addColorStop(0,s.color+"55");g.addColorStop(1,s.color+"00");c.fillStyle=g;c.fill()}});
+}
+function nice(v){const a=Math.abs(v);return a>=1e4?(v/1e3).toFixed(0)+"k":a>=100?v.toFixed(0):a>=10?v.toFixed(1):v.toFixed(2)}
+const LIVE={rd:{l:"קריאה KB/s",c:"#22d3ee",i:5},wr:{l:"כתיבה KB/s",c:"#ff8a1f",i:6},temp:{l:"טמפ׳ °C",c:"#ff6b8b",i:1},heap:{l:"RAM KB",c:"#2fd27a",i:2},psram:{l:"PSRAM KB",c:"#a66bff",i:3},rssi:{l:"RSSI",c:"#ffb020",i:4},used:{l:"תפוסה %",c:"#6c8cff",i:7},buf:{l:"באפר RAM KB",c:"#ff2acf",i:8},erd:{l:"eMMC קריאה",c:"#00e08a",i:9},ewr:{l:"eMMC כתיבה",c:"#ffc400",i:10},fwr:{l:"פלאש כתיבה",c:"#ff0060",i:12}};
+function drawAll(){
+  const h=S.hist,col=i=>h.map(r=>r[i]),lab=h.map(r=>fmtTm(r[0]));
+  if(S.page==="dash"){chart($("#cIo"),[{data:col(5),color:"#22d3ee"},{data:col(6),color:"#ff8a1f"},{data:col(9),color:"#00e08a"},{data:col(10),color:"#ffc400"},{data:col(12),color:"#ff0060"}],{zero:true,labels:lab});
+    chart($("#cSys"),[{data:col(1),color:"#ff6b8b"},{data:col(2),color:"#2fd27a",axis:1}],{r2:true,labels:lab})}
+  if(S.page==="logger"){const ks=S.liveKeys;chart($("#cLive"),ks.map((k,j)=>({data:col(LIVE[k].i),color:LIVE[k].c,axis:j>0&&ks.length===2&&!["rd","wr"].every(x=>ks.includes(x))?1:0})),{labels:lab,r2:true,zero:true})}
+  if(S.page==="logger"&&S.csv)drawCsv();
+}
+window.addEventListener("resize",()=>drawAll());
+$("#lvChips").innerHTML=Object.entries(LIVE).map(([k,v])=>`<span class="chip" data-k="${k}"><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${v.c};margin-left:5px"></i>${v.l}</span>`).join("");
+function syncChips(){$$("#lvChips .chip").forEach(c=>c.classList.toggle("on",S.liveKeys.includes(c.dataset.k)))}
+$$("#lvChips .chip").forEach(c=>c.onclick=()=>{const k=c.dataset.k;S.liveKeys=S.liveKeys.includes(k)?S.liveKeys.filter(x=>x!==k):[...S.liveKeys,k].slice(-3);syncChips();drawAll()});syncChips();
+
+/* ---------- live LED ---------- */
+function setLed(c){["#sideLed","#dashLed","#bigLed"].forEach(id=>{const e=$(id);e.style.background=c;const dark=c==="#000000";e.style.boxShadow=dark?"none":`0 0 24px ${c}, 0 0 60px ${c}88, inset 0 0 12px rgba(255,255,255,.4)`});const a=$("#usbArtLed");if(a)a.setAttribute("fill",c==="#000000"?"rgba(255,255,255,.3)":c)}
+
+/* ---------- status rendering ---------- */
+const stName={no_device:"אין כונן",connecting:"מתחבר…",mounted:"מחובר ✓",ejected:"הוצא בבטחה",error:"שגיאה",formatting:"מפרמט…"};
+const stDot={no_device:"",connecting:"warn",mounted:"ok",ejected:"warn",error:"err",formatting:"warn"};
+const ledSt={boot:"אתחול",no_drive:"ממתין לכונן",detected:"כונן זוהה",ready:"כונן מוכן",error:"שגיאה"};
+const ledMd={auto:"🤖 אוטומטי",manual:"🎨 ידני",rainbow:"🌈 קשת",off:"⚫ כבוי"};
+function renderUsb(u){
+  if(!u)return;const has=u.status!=="no_device",m=u.mounted;
+  $("#dStat").innerHTML=`<span class="dot ${stDot[u.status]}"></span>${stName[u.status]}`;
+  $("#dHeroEmpty").classList.toggle("hide",has);$("#dHero").classList.toggle("hide",!has);
+  $("#drEmpty").classList.toggle("hide",has);$("#drInfo").classList.toggle("hide",!has);
+  $("#kTot").textContent=`↓${fmtB(u.rdTotal)}  ↑${fmtB(u.wrTotal)}`;
+  $("#bEject").disabled=!m;$("#bRescan").disabled=has;$("#bMount").disabled=!(has&&!m&&u.status!=="formatting");$("#bFormat").disabled=!has;$("#bLabel").disabled=!m;
+  if(!has)return;
+  const used=u.total?u.total-u.free:0,pct=u.total?used/u.total*100:0;
+  const name=((u.vendor||"")+" "+(u.product||"")).trim()||"USB Mass Storage";
+  $("#dName").textContent=name;$("#drName").textContent=name;
+  const tags=[u.fs,u.label&&"🏷️ "+u.label,u.vidpid,fmtB(u.capacity)].filter(Boolean).map(t=>`<span class="tag ltr">${esc(t)}</span>`).join("");
+  $("#dTags").innerHTML=tags;$("#drTags").innerHTML=tags;
+  $("#dPct").textContent=pct.toFixed(pct<10?1:0)+"%";$("#dDonut").setAttribute("stroke-dasharray",`${(pct/100*314.16).toFixed(1)} 400`);
+  $("#dFree").textContent=fmtB(u.free);$("#dUsed").textContent=fmtB(used);$("#dTotal").textContent=fmtB(u.total);$("#dSince").textContent=fmtDur(u.since);
+  $("#drErr").textContent=u.error||"";
+  const kv=[["יצרן",u.vendor],["מוצר",u.product],["מספר סידורי",u.serial],["VID:PID",u.vidpid],["תווית",u.label||"(ללא)"],["מערכת קבצים",u.fs],
+    ["גודל סקטור",u.sectorSize+" B"],["מס׳ סקטורים",(u.sectors||0).toLocaleString()],["נפח גולמי",fmtB(u.capacity)],["נפח FS",fmtB(u.total)],["פנוי",fmtB(u.free)],
+    ["נקרא מאז אתחול",fmtB(u.rdTotal)+` (${(u.rdOps||0).toLocaleString()} פעולות)`],["נכתב מאז אתחול",fmtB(u.wrTotal)+` (${(u.wrOps||0).toLocaleString()} פעולות)`],["מחובר כבר",fmtDur(u.since)],["מס׳ חיבורים",u.mounts],["נקודת עיגון","/usb"]];
+  $("#drKv").innerHTML=kv.map(([k,v])=>`<div>${k}</div><div class="ltr">${esc(v??"-")}</div>`).join("");
+  if(document.activeElement!==$("#labelIn"))$("#labelIn").value=u.label||"";
+}
+function renderLed(l){if(!l)return;$("#ledState").textContent=ledSt[l.state]||l.state;$("#ledMode").textContent=ledMd[l.mode];$("#ledPin").textContent=l.pin??48;
+  $$("#ledModes button").forEach(b=>b.classList.toggle("on",b.dataset.m===l.mode));
+  if(document.activeElement!==$("#ledBr")){$("#ledBr").value=l.bright;$("#ledBrV").textContent=l.bright}
+  if(document.activeElement!==$("#ledCol"))$("#ledCol").value=l.color;$("#ledUse").checked=l.usage;if(l.now)setLed(l.now);
+  if(l.act){S.act=l.act;$$("#actColors input").forEach(i=>{if(document.activeElement!==i)i.value=l.act[i.dataset.k]});$$(".lgc").forEach(i=>i.style.background=l.act[i.dataset.k])}
+  if(l.showram!=null)$("#ledShowRam").checked=l.showram}
+function renderSpeed(sp){if(!sp)return;S.sp=sp;const max=1.3,arc=220,u=sp.res?.usb||{};
+  const setG=(id,v)=>{$(id).setAttribute("stroke-dasharray",`${Math.min((v||0)/max,1)*arc} 300`)};
+  const mine=sp.running&&sp.cur==="usb";
+  $("#spBar").style.width=(mine?sp.progress:(u.w?100:0))+"%";
+  if(mine)$("#spTxt").textContent=(sp.phase==="write"?"✍️ כותב…":sp.phase==="read"?"📖 קורא ומאמת…":"…")+" "+sp.progress+"%";
+  else if(u.err)$("#spTxt").textContent="❌ "+u.err;else if(u.w)$("#spTxt").textContent=`✓ ${u.mb}MB · אימות ${u.bad?"נכשל ❌":"תקין ✓"}`;
+  $("#bSpeed").disabled=sp.running||!S.st?.usb?.mounted;
+  setG("#gW",u.w);setG("#gR",u.r);$("#gWv").textContent=u.w?u.w.toFixed(2):"-";$("#gRv").textContent=u.r?u.r.toFixed(2):"-";
+  renderEmmcSpeed(sp);renderBench(sp)}
+
+/* ---------- drives overview ---------- */
+function lifeTxt(v){if(!v)return"לא מדווח";if(v>=11)return"חרג מאורך החיים!";return((v-1)*10)+"–"+(v*10)+"%"}
+function lifeBar(v){if(!v)return"";const p=Math.min(100,v*10),c=v>=9?"r":v>=6?"w":"g";return`<div class="bar hbar ${c}" style="margin-top:4px"><i style="width:${p}%"></i></div>`}
+function eolTxt(v){return v==1?'<span style="color:var(--ok)">תקין</span>':v==2?'<span style="color:var(--warn)">אזהרה – נוצלו 80% מהבלוקים הרזרביים</span>':v==3?'<span style="color:var(--err)">דחוף – הבלוקים הרזרביים כמעט נגמרו</span>':"לא מדווח"}
+function healthTxt(d){const h=d.health||{};if(h.src==="extcsd"){const v=Math.max(h.lifeA||0,h.lifeB||0);return v?lifeTxt(v):"תקין"}if(h.src==="estimate")return"~"+(h.usedPct<0.01?"<0.01":h.usedPct.toFixed(2))+"%";return"לא מדווח"}
+const drvSt={pc:"מחובר למחשב",no_device:"אין כונן",connecting:"מתחבר…",ejected:"הוצא",formatting:"מפרמט…",error:"שגיאה",off:"מושבת",none:"לא זוהה",detected:"זוהה",nofs:"אין FAT",mounted:"מחובר"};
+function drvHint(d){const pcm=S.pc?.usb?.mode==="pc";if(d.status==="pc")return"מחובר למחשב דרך USB – ניהול מהמחשב";if(d.id==="flash"&&d.err)return d.err;return d.id==="usb"?(pcm?"יציאת ה-USB משמשת עכשיו לחיבור ה-eMMC למחשב":"חבר דיסק און קי ליציאת ה-USB"):d.id==="emmc"?(d.status==="pc"?"מחובר למחשב דרך USB – ניהול מהמחשב":d.status==="off"?"מושבת – הפעל בדף eMMC":d.status==="nofs"?"צריך פרמוט ל-FAT32 – בדף eMMC":"בדוק חיווט – בדף eMMC"):"מחיצת הפלאש לא נמצאה – צרוב פעם אחת דרך COM"}
+function renderDrives(ds){if(!ds)return;S.drives=ds;
+  $("#topDrv").textContent=ds.map(d=>DRV[d.id].s+(d.mounted?" ✓":" ✗")).join(" · ");
+  $("#dDrives").innerHTML=ds.map(d=>{const used=d.total?d.total-d.free:0,p=d.total?used/d.total*100:0;
+    return`<div class="dtile ${d.mounted||d.status==="pc"?"":"off"}" style="cursor:pointer" onclick="${d.id==="usb"?"go('drive')":d.id==="emmc"?"go('emmc')":"openDrive('flash')"}">
+      <div class="hd"><span>${DRV[d.id].i}</span>${DRV[d.id].n}<span class="sp" style="flex:1"></span><span class="pill" style="padding:2px 9px"><span class="dot ${d.mounted||d.status==="pc"?"ok":d.status==="error"?"err":d.status==="nofs"||d.status==="detected"?"warn":""}"></span>${drvSt[d.status]||d.status}</span></div>
+      <div class="nm ltr">${esc((d.name||"").trim()||"—")} · ${d.fs}</div>
+      ${d.mounted?`<div class="bar"><i style="width:${p.toFixed(1)}%"></i></div>
+      <div class="io"><span>פנוי <b class="ltr">${fmtB(d.free)}</b> מתוך <span class="ltr">${fmtB(d.total)}</span></span></div>
+      <div class="io"><span class="ltr">↓ ${d.rd} KB/s</span><span class="ltr">↑ ${d.wr} KB/s</span><span style="margin-inline-start:auto">❤️ ${healthTxt(d)}</span></div>`
+      :`<div class="dim" style="font-size:12px">${drvHint(d)}</div>`}</div>`}).join("");
+  syncFileDrives();if(S.page==="bench")renderBenchHealth()}
+
+/* ---------- eMMC page ---------- */
+const EMST={pc:["מחובר למחשב 💻","השבב מיוצא דרך USB – המחשב מנהל את הקבצים. החזרה: דף גישה מהמחשב","💻","ok"],off:["מושבת","ה-eMMC כבוי והפינים משוחררים","⏸",""],none:["לא זוהה שבב","בודק שוב כל 10 שניות – בדוק חיווט ומתח","❌","err"],detected:["השבב זוהה ✓","השבב עונה – אפשר Mount","🟡","warn"],nofs:["זוהה, אין מערכת קבצים","השבב עונה אבל אין עליו FAT – פרמט כדי להשתמש בו","⚠️","warn"],mounted:["מחובר ומוכן ✓","מערכת הקבצים פתוחה ב-/emmc","✅","ok"],error:["שגיאה","","⛔","err"]};
+function emAdvHtml(i,a){
+  const ok=t=>`<span style="color:var(--ok)">${t}</span>`,dim=t=>`<span class="dim">${t}</span>`,warn=t=>`<span style="color:var(--warn)">${t}</span>`,err=t=>`<span style="color:var(--err);font-weight:700">${t}</span>`;
+  const kb=v=>v?`<span class="ltr">${fmtB(v*1024)}</span>`:dim("לא מדווח");
+  const bkT=[ok("תקין – אין עבודה ממתינה"),"יש עבודה ממתינה (לא דחוף)",warn("עבודה ממתינה – הביצועים מושפעים"),err("קריטי – השבב צריך זמן תחזוקה")][a.bkSt];
+  const bkM=a.bkEn&2?"אוטומטי":a.bkEn&1?"ידני":"כבוי";
+  const sec=[[16,"TRIM"],[1,"מחיקה מאובטחת"],[64,"Sanitize"]].filter(([b])=>a.sec&b).map(([,n])=>`<span class="tag">${n}</span>`).join(" ")||dim("אין");
+  const wp=(v,n)=>v&4?n+": קבועה":v&1?n+": עד כיבוי":"";
+  const wps=[wp(a.userWp,"משתמש"),wp(a.bootWp,"Boot")].filter(Boolean).join(" · ");
+  const exc=[[1,"תחזוקה דחופה"],[2,"נדרש שחרור נפח"],[4,"אזור המערכת מתמלא"],[8,"כשל בפקודה ארוזה"]].filter(([b])=>a.exc&b).map(([,n])=>n).join(" · ");
+  const rows=[
+    ["תאריך ייצור",i.mdtM?`<span class="ltr">${String(i.mdtM).padStart(2,"0")}/${i.mdtY}</span>`:dim("לא מדווח")],
+    ["קושחת השבב",`<span class="ltr">${a.fwTxt?esc(a.fwTxt)+" · ":""}0x${a.fw}</span>`],
+    ["תחזוקת רקע (BKOPS)",a.bkSup?`${bkT} <span class="dim">· מצב: ${bkM}</span>`:dim("לא נתמך")],
+    ["אירועי חריגה",exc?err(exc):ok("אין ✓")],
+    ["מטמון פנימי",a.cacheKB?`<span class="ltr">${fmtB(a.cacheKB*1024)}</span> · ${a.cacheOn?ok("פעיל"):dim("כבוי")}`:dim("אין")],
+    ["כתיבה אמינה",a.relSet&1?ok("פעילה באזור המשתמש"):a.relPar&1?"נתמכת, כבויה":dim("כבויה")],
+    ["מחיקה ואבטחה",sec],
+    ["יחידת מחיקה",kb(a.eraseKB)],
+    ["כתיבה / קריאה אופטימלית",a.optW||a.optR?`<span class="ltr">${a.optW||"?"} KB / ${a.optR||"?"} KB</span>`:dim("לא מדווח")],
+    ["יחידת TRIM אופטימלית",a.optTrim?kb(4*2**(a.optTrim-1)):dim("לא מדווח")],
+    ["תור פקודות (CMDQ)",a.cmdq?`נתמך · עומק ${a.cmdqD}`:dim("לא נתמך")],
+    ["מצב מהירות נוכחי",["תאימות (עד 26MHz)","High Speed","HS200","HS400"][a.hs]||"?"],
+    ["פין RESET",["כבוי (ניתן לשינוי)","מופעל לצמיתות","כבוי לצמיתות"][a.rst]||"?"],
+    ["הגנת כתיבה",wps?warn(wps):ok("אין")],
+    ["מחיצות GP / אזור משופר",a.partSup&1?(a.gp||a.enhAttr?"הוגדרו":"נתמך, לא הוגדר"):dim("לא נתמך")],
+    ["סקטורים בכתיבה האחרונה",`<span class="ltr">${a.okSec}</span>`],
+    ["דוח בריאות של היצרן",a.vendor?`<span class="ltr" style="font-size:11px;word-break:break-all">${a.vendor}</span>`:dim("ריק")]
+  ];
+  return`<div class="kv">${rows.map(([k,v])=>`<div>${k}</div><div>${v}</div>`).join("")}</div><div class="dim" style="font-size:12px;margin-top:10px">קריאה בלבד. הערכים נקראים בזמן זיהוי השבב – לחץ "קרא מחדש" לעדכון (למשל מצב BKOPS).</div>`}
+function devTypes(d){const n=["HS 26MHz","HS 52MHz","DDR52 3V/1.8V","DDR52 1.2V","HS200 1.8V","HS200 1.2V","HS400 1.8V","HS400 1.2V"];return n.filter((x,i)=>d&(1<<i)).map(x=>`<span class="tag ltr">${x}</span>`).join(" ")||"-"}
+function renderEmmc(e){if(!e)return;S.emmc=e;const st=EMST[e.state]||EMST.error;
+  $("#emOrb").className="orb "+st[3]+(e.busy?" busy":"");$("#emOrb").textContent=st[2];$("#emTitle").textContent=st[0];
+  $("#emSub").textContent=e.busy?"מבצע: "+e.job+"…":st[1];$("#emErr").textContent=e.err||"";
+  if(document.activeElement!==$("#emEn"))$("#emEn").checked=e.en;
+  $$("[data-em]").forEach(b=>b.disabled=e.busy||!e.en);
+  $("[data-em=mount]").disabled=e.busy||!e.en||e.mounted||e.state==="nofs";$("[data-em=unmount]").disabled=e.busy||!e.mounted;
+  $("#emFormat").disabled=e.busy||!e.en||e.state==="none"||e.state==="off";
+  if(e.mounted&&e.total){const used=e.total-e.free,p=used/e.total*100;
+    $("#emSpace").className="";$("#emSpace").innerHTML=`<div style="font-size:22px;font-weight:700" class="ltr">${fmtB(e.free)} <small class="dim" style="font-size:13px;font-weight:400">פנוי</small></div><div class="bar" style="margin:10px 0"><i style="width:${p.toFixed(1)}%"></i></div><div class="kv"><div>בשימוש</div><div class="ltr">${fmtB(used)}</div><div>סה״כ</div><div class="ltr">${fmtB(e.total)}</div><div>נכתב מאז אתחול</div><div class="ltr">${fmtB(e.wrTotal)}</div><div>נקרא מאז אתחול</div><div class="ltr">${fmtB(e.rdTotal)}</div><div>שגיאות קריאה/כתיבה</div><div class="ltr" style="color:${(e.rdErr||e.wrErr)?'var(--err)':'var(--ok)'};font-weight:700">${(e.rdErr||e.wrErr)?`R ${e.rdErr} · W ${e.wrErr}`:'0 ✓'}</div></div><div class="frow" style="margin-top:8px"><button class="btn sm" onclick="openEditor('/system/events.log',false,'flash')">📜 יומן קבוע (פלאש)</button></div>`}
+  else{$("#emSpace").className="empty";$("#emSpace").style.padding="14px";$("#emSpace").textContent=e.state==="nofs"?"אין מערכת קבצים":"אין mount"}
+  const i=e.info;
+  $("#emInfo").innerHTML=i?[["סוג",i.type+(i.ver?" גרסה "+i.ver:"")],["יצרן",esc(i.mfgName)+` <span class="dim ltr">0x${i.mfg.toString(16).toUpperCase().padStart(2,"0")}</span>`],["דגם",`<span class="ltr">${esc(i.name)}</span>`],["נפח",fmtB(i.bytes)+` <span class="dim">(${(i.bytes/1e9).toFixed(2)} GB)</span>`],["מספר סידורי",`<span class="ltr">0x${(i.serial>>>0).toString(16).toUpperCase()}</span>`],["תדר בפועל",`<span class="ltr">${i.realKhz/1000} MHz</span> · 1-bit`],["מהירויות נתמכות",i.devType!=null?devTypes(i.devType):"-"],["מחיצות Boot",i.bootKB!=null?fmtB(i.bootKB*1024)+" × 2":"-"],["RPMB",i.rpmbKB!=null?fmtB(i.rpmbKB*1024):"-"]].map(([k,v])=>`<div>${k}</div><div>${v}</div>`).join(""):`<div>מצב</div><div>השבב עוד לא זוהה</div>`;
+  $("#emHealth").className="";
+  $("#emHealth").innerHTML=i&&i.lifeA!=null?`<div class="kv"><div>שחיקה סוג A (SLC)</div><div>${lifeTxt(i.lifeA)}${lifeBar(i.lifeA)}</div><div>שחיקה סוג B (MLC)</div><div>${lifeTxt(i.lifeB)}${lifeBar(i.lifeB)}</div><div>בלוקים רזרביים</div><div>${eolTxt(i.preEol)}</div></div><div class="dim" style="font-size:12px;margin-top:10px">השבב מדווח בעצמו (eMMC 5.0 ומעלה). שבב משומש מטלפון יראה כאן כמה נשחק.</div>`:'<span class="dim">אין נתונים (השבב לא זוהה או גרסה ישנה מ-5.0)</span>';
+  $("#emAdv").className="";
+  $("#emAdv").innerHTML=i&&i.adv?emAdvHtml(i,i.adv):'<span class="dim">אין נתונים (השבב לא זוהה או שאינו eMMC)</span>';
+  const fs=$("#emFreq");if(fs.options.length!==e.freqs.length)fs.innerHTML=e.freqs.map(f=>`<option value="${f}">${f>=1000?f/1000+" MHz":f+" kHz"}</option>`).join("");
+  if(document.activeElement!==fs)fs.value=e.freq;fs.disabled=e.busy||!e.en;
+  [["Clk","clk"],["Cmd","cmd"],["D0","d0"]].forEach(([id,k])=>{const x=$("#em"+id);if(document.activeElement!==x&&!x.dataset.dirty)x.value=e.pins[k];$("#w"+id).textContent=e.pins[k]})}
+function renderEmmcSpeed(sp){const r=sp.res?.emmc||{},mine=sp.running&&sp.cur==="emmc";
+  $("#emSpBar").style.width=(mine?sp.progress:(r.w?100:0))+"%";
+  $("#emSpW").textContent=r.w?r.w.toFixed(2):"-";$("#emSpR").textContent=r.r?r.r.toFixed(2):"-";
+  $("#emSpV").innerHTML=r.w?(r.bad?'<span style="color:var(--err)">נכשל</span>':'<span style="color:var(--ok)">תקין ✓</span>'):"-";
+  $("#emSpTxt").textContent=mine?(sp.phase==="write"?"✍️ כותב…":"📖 קורא ומאמת…")+" "+sp.progress+"%":r.err?"❌ "+r.err:r.w?`${r.mb}MB · ${r.bad?r.bad+" מילים שגויות – הורד תדר":"כל הבייטים תקינים"}`:"";
+  $("#emSpeed").disabled=sp.running||!S.emmc?.mounted}
+
+/* ---------- bench + health page ---------- */
+const BNOTE={usb:"USB Full-Speed · מקס׳ ~1.2MB/s",emmc:"SDMMC 1-bit · מקס׳ ≈ תדר÷8",flash:"פלאש SPI פנימי (FAT) · כתיבה איטית – מחיקת בלוקים"};
+try{S.bnHist=JSON.parse(localStorage.bnHist||"[]")}catch(e){S.bnHist=[]}
+function renderBench(sp){if(!$("#bnRes"))return;const res=sp.res||{};
+  $("#bnBar").style.width=(sp.running?sp.progress:sp.done?100:0)+"%";
+  $("#bnTxt").textContent=sp.running?`${DRV[sp.cur]?.n||""} · ${sp.phase==="write"?"✍️ כותב":"📖 קורא ומאמת"} · ${sp.progress}%`:sp.done?"✓ הסתיים":"";
+  $("#bnAll").disabled=sp.running;
+  const mx=Math.max(1,...DRVK.map(k=>Math.max(res[k]?.w||0,res[k]?.r||0)));
+  $("#bnRes").innerHTML=DRVK.map(k=>{const r=res[k]||{},up=drvUp(k),run=sp.running&&sp.cur===k;
+    const bl=(lbl,v,c)=>`<div class="bl"><span>${lbl}</span><div class="bar"><i style="width:${(v||0)/mx*100}%;background:${c}"></i></div><b class="ltr" style="width:60px">${v?v.toFixed(2):"-"}</b></div>`;
+    return`<div class="brow"><div><b>${DRV[k].i} ${DRV[k].n}</b><div class="note">${BNOTE[k]}</div></div>
+      <div class="bbars">${bl("כתיבה",r.w,"linear-gradient(90deg,#ff8a1f,#ffc400)")}${bl("קריאה",r.r,"linear-gradient(90deg,#22d3ee,#6c8cff)")}</div>
+      <div style="font-size:12.5px">${run?"⏳ "+sp.progress+"%":r.err?`<span style="color:var(--err)">❌ ${esc(r.err)}</span>`:r.w?(r.bad?`<span style="color:var(--err)">❌ ${r.bad} שגיאות</span>`:'<span style="color:var(--ok)">✓ אימות תקין</span>')+`<div class="dim">${r.mb}MB · MB/s</div>`:'<span class="dim">לא נבדק</span>'}</div>
+      <div><button class="btn sm" data-bn="${k}" ${!up||sp.running?"disabled":""}>▶ בדוק</button></div></div>`}).join("");
+  $$("[data-bn]").forEach(b=>b.onclick=()=>runSpeed(b.dataset.bn,$("#bnSize .on").dataset.v));
+  if(sp.done&&!sp.running){let ch=false;DRVK.forEach(k=>{const r=res[k];if(!r||!r.w)return;const id=k+":"+r.at+":"+r.w;if(!S.bnHist.some(h=>h.id===id)){S.bnHist.unshift({id,k,w:r.w,r:r.r,mb:r.mb,bad:r.bad,ts:Date.now(),khz:k==="emmc"?S.emmc?.info?.realKhz:0});ch=true}});
+    if(ch){S.bnHist=S.bnHist.slice(0,40);try{localStorage.bnHist=JSON.stringify(S.bnHist)}catch(e){}}}
+  $("#bnHist").innerHTML=S.bnHist.length?`<thead><tr><th>מתי</th><th>כונן</th><th>גודל</th><th>כתיבה MB/s</th><th>קריאה MB/s</th><th>אימות</th></tr></thead><tbody>${S.bnHist.map(h=>`<tr><td class="muted">${new Date(h.ts).toLocaleString("he-IL",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</td><td>${DRV[h.k].i} ${DRV[h.k].s}${h.khz?` <span class="dim ltr">@${h.khz/1000}MHz</span>`:""}</td><td class="ltr">${h.mb}MB</td><td class="ltr">${h.w.toFixed(2)}</td><td class="ltr">${h.r.toFixed(2)}</td><td>${h.bad?`<span style="color:var(--err)">${h.bad} ✗</span>`:'<span style="color:var(--ok)">✓</span>'}</td></tr>`).join("")}</tbody>`:'<tbody><tr><td class="dim">עדיין אין בדיקות</td></tr></tbody>'}
+function renderBenchHealth(){const ds=S.drives||[];if(!$("#bnHealth"))return;
+  $("#bnHealth").innerHTML=ds.map(d=>{const h=d.health||{};let body="";
+    if(h.src==="extcsd")body=`<div class="kv"><div>שחיקה A (SLC)</div><div>${lifeTxt(h.lifeA)}${lifeBar(h.lifeA)}</div><div>שחיקה B (MLC)</div><div>${lifeTxt(h.lifeB)}${lifeBar(h.lifeB)}</div><div>בלוקים רזרביים</div><div>${eolTxt(h.preEol)}</div></div>`;
+    else if(h.src==="estimate"){const p=h.usedPct||0;body=`<div class="kv"><div>שחיקה משוערת</div><div>${p<0.01?"<0.01":p.toFixed(3)}%<div class="bar hbar g" style="margin-top:4px"><i style="width:${Math.max(1,Math.min(100,p))}%"></i></div></div></div><div class="dim" style="font-size:11.5px;margin-top:8px">הערכה: כל מה שנכתב ×2 (FAT + פיזור שחיקה) מתוך ${fmtB(d.cap)} × ${(h.endurance||100000).toLocaleString()} מחזורי מחיקה ≈ ${fmtB(d.cap*(h.endurance||100000))} כתיבה לאורך החיים</div>`}
+    else if(d.id==="emmc")body='<div class="dim">השבב לא זוהה – אין נתוני EXT_CSD</div>';
+    else body='<div class="dim">דיסק און קי לא מדווח על שחיקה (אין לו SMART). מומלץ לבדוק מהירות ואימות מדי פעם – ירידה חדה = סימן לבלאי.</div>';
+    return`<div class="dtile"><div class="hd">${DRV[d.id].i} ${DRV[d.id].n}<span class="sp" style="flex:1"></span><span class="dim" style="font-size:11px;font-weight:400">${d.mounted?"מחובר":drvSt[d.status]||""}</span></div><div class="nm ltr">${esc((d.name||"").trim()||"—")}</div>${body}
+      <div class="io" style="margin-top:10px"><span>נכתב ע״י הלוח (סה״כ): <b class="ltr">${fmtB(d.lifeWr)}</b></span><span>מאז אתחול: <span class="ltr">${fmtB(d.wrTotal)}</span></span></div></div>`}).join("")}
+function runSpeed(k,mb){return api("/api/speedtest",{drv:k,mb}).then(()=>toast(k==="all"?"🏁 בדיקה על כל הכוננים התחילה":"🚀 בדיקת "+DRV[k].n+" התחילה")).catch(e=>toast(e.message,"err"))}
+$$("#bnSize button").forEach(b=>b.onclick=()=>$$("#bnSize button").forEach(x=>x.classList.toggle("on",x===b)));
+$("#bnAll").onclick=()=>runSpeed("all",$("#bnSize .on").dataset.v);
+$("#bnClr").onclick=()=>{if(confirm("למחוק את היסטוריית הבדיקות מהדפדפן?")){S.bnHist=[];try{localStorage.bnHist="[]"}catch(e){}if(S.sp)renderBench(S.sp)}};
+
+/* ---------- PC access ---------- */
+function copyTxt(t){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast("📋 הועתק","ok")).catch(()=>{const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");toast("📋 הועתק","ok")}catch(e){}a.remove()})}
+function renderPc(pc){if(!pc)return;S.pc=pc;const u=pc.usb||{},d=pc.dav||{},pcm=u.mode==="pc";
+  let orb="",t,sub,steps;
+  if(!pcm){orb="";t="מצב רגיל – יציאת ה-USB מחוברת לדיסק און קי";sub="לחיצה על הכפתור תאתחל את הלוח ותהפוך את יציאת ה-USB לכונן של המחשב";
+    steps=["נתק את הדיסק און קי מיציאת ה-USB (אם מחובר)","לחץ \"חבר למחשב\" – הלוח יאתחל","חבר כבל מיציאת ה-<b>USB</b> (לא COM!) למחשב","יופיעו <b>שני כוננים</b>: eMMC ופלאש פנימי – כמו דיסק און קי"]}
+  else{const dl=`<div style="margin-top:6px;font-size:12.5px">🧩 eMMC: ${u.chipReady?`<b>${fmtB(u.sectors*512)}</b>${u.ejected?" · שוחרר ✓":""}`:'<span style="color:var(--warn)">ממתין לשבב…</span>'}<br>🔲 פלאש פנימי: ${u.flashLun===false?'<span class="dim">רק דרך WebDAV (בנייה רגילה – כונן USB נדרש env pcflash)</span>':u.flashReady?`<b>${fmtB(u.flashSectors*512)}</b>${u.flashEjected?" · שוחרר ✓":""}`:'<span style="color:var(--err)">לא זמין</span>'}</div>`;
+    const allEj=(!u.chipReady||u.ejected)&&(!u.flashReady||u.flashEjected);
+    if(!u.pcConnected){orb="warn";t="מוכן – חבר את יציאת ה-USB למחשב";sub="";steps=["חבר כבל מיציאת ה-<b>USB</b> (לא COM) למחשב","Windows יציג שני כוננים: <b>eMMC</b> ו-<b>Internal Flash</b>"]}
+    else{orb="ok";t=allEj?"המחשב שחרר את הכוננים ✓":"מחובר למחשב ✓";sub=allEj?"אפשר לחזור למצב רגיל בבטחה":(u.idleMs<1500?"⚡ המחשב קורא/כותב עכשיו…":"פנוי");
+      steps=["עבוד עם הכוננים כרגיל בסייר הקבצים","<b>לפני שחוזרים:</b> בסייר הקבצים לחצן ימני על כל כונן ← <b>הוצא</b> (Eject)","ואז \"חזור למצב רגיל\""]}
+    S.pcDl=dl}
+  $("#pcOrb").className="orb "+orb;$("#pcOrb").textContent=pcm?(u.pcConnected?"💻":"🔌"):"💾";
+  $("#pcTitle").textContent=t;$("#pcSub").innerHTML=esc(sub)+(pcm?S.pcDl||"":"");$("#pcSteps").innerHTML=steps.map(x=>`<li>${x}</li>`).join("");
+  $("#pcGo").style.display=pcm?"none":"";$("#pcBack").style.display=pcm?"":"none";
+  const b=$("#pcBanner");b.style.display=pcm?"":"none";
+  if(pcm)b.innerHTML=`<div style="display:flex;align-items:center;gap:12px"><span style="font-size:26px">💻</span><div><b>יציאת ה-USB במצב מחשב</b><div class="muted" style="font-size:12.5px">ה-eMMC והפלאש הפנימי מנוהלים עכשיו מהמחשב · דיסק און קי לא זמין · הלוגר שומר שורות ב-RAM עד החזרה</div></div><span class="sp" style="flex:1"></span></div>`;
+  if(document.activeElement!==$("#davEn"))$("#davEn").checked=d.en;
+  const host=location.hostname||"esp-usb.local",ip=S.st?.wifi?.ip,port=d.port||8080;
+  const hosts=[...new Set(["esp-usb.local",ip].filter(Boolean))];
+  const ups=(S.drives||[]).filter(x=>x.mounted).map(x=>x.id);
+  $("#davAddrs").innerHTML=d.en?hosts.map(h=>[`http://${h}:${port}/`,...ups.map(k=>`http://${h}:${port}/${k}`)].map((a,i)=>`<div class="addr"><b style="font-family:inherit;font-size:12px;min-width:76px">${i?DRV[a.split("/").pop()].i+" "+DRV[a.split("/").pop()].s:"🗂️ הכל"}</b><span>${a}</span><button class="btn sm" onclick="copyTxt('${a}')">📋</button><a class="btn sm" href="${a}" target="_blank">↗</a></div>`).join("")).join('<div style="height:6px"></div>'):'<div class="empty" style="padding:14px">כונן הרשת כבוי</div>';
+  $("#davKv").innerHTML=[["מצב",d.en?'<span style="color:var(--ok)">פעיל · פורט '+port+"</span>":"כבוי"],["חיבורים פתוחים",d.conns],["בקשות",(d.reqs||0).toLocaleString()],["התקבל",fmtB(d.rx)],["נשלח",fmtB(d.tx)],["לקוח אחרון",d.client?`<span class="ltr">${esc(d.client)}</span>`:"-"],["בקשה אחרונה",d.ago>=0?`<span class="ltr" style="font-size:11.5px">${esc(d.last)}</span> <span class="dim">(${fmtDur(d.ago)})</span>`:"-"]].map(([k,v])=>`<div>${k}</div><div>${v}</div>`).join("")}
+$("#davEn").onchange=e=>api("/api/dav",{en:e.target.checked?1:0}).then(()=>toast(e.target.checked?"🌐 כונן רשת הופעל":"כונן רשת כובה")).catch(x=>toast(x.message,"err"));
+function waitReboot(msg){toast(msg);setTimeout(()=>{const t=setInterval(async()=>{try{await get("/api/status");clearInterval(t);location.reload()}catch(e){}},1500)},4000)}
+$("#pcGo").onclick=()=>{const usbOn=S.st?.usb?.mounted;modal("🔌 חיבור למחשב",`<p>הלוח יאתחל, ויציאת ה-<b>USB</b> תהפוך לשני כוננים במחשב: <b>eMMC</b> ו-<b>פלאש פנימי</b>.</p><ul class="steps"><li>הדיסק און קי לא יהיה זמין${usbOn?' – <b style="color:var(--warn)">הוא מחובר עכשיו ויוצא בבטחה</b>':""}</li><li>ה-eMMC והפלאש לא יופיעו בפורטל ובכונן הרשת (רק במחשב)</li><li>הלוגר ישמור שורות ב-RAM (עד גודל הבאפר) ויכתוב אותן כשתחזור</li></ul>`,`<button class="btn pri" id="pcGo2">🔌 אתחל למצב מחשב</button><button class="btn" onclick="closeModal()">ביטול</button>`,true);
+  $("#pcGo2").onclick=()=>api("/api/usbmode",{m:"pc"}).then(()=>{closeModal();waitReboot("🔄 מאתחל למצב מחשב…")}).catch(e=>toast(e.message,"err"))};
+$("#pcBack").onclick=()=>{const u=S.pc?.usb||{};const risky=u.pcConnected&&((u.chipReady&&!u.ejected)||(u.flashReady&&!u.flashEjected));
+  modal("↩️ חזרה למצב רגיל",`${risky?'<p style="color:var(--warn)"><b>⚠️ המחשב עדיין מחובר ולא שחרר את הכוננים.</b><br>Windows שומר כתיבות בזיכרון – נתק עכשיו עלול להשחית קבצים. קודם: סייר הקבצים ← לחצן ימני על הכונן ← <b>הוצא</b>.</p>':"<p>✓ בטוח לחזור.</p>"}<p>הלוח יאתחל, יציאת ה-USB תחזור לדיסק און קי וה-eMMC ייפתח שוב בפורטל.</p>`,`<button class="btn ${risky?"dan":"pri"}" id="pcBack2">↩️ ${risky?"חזור בכל זאת":"חזור ואתחל"}</button><button class="btn" onclick="closeModal()">ביטול</button>`,true);
+  $("#pcBack2").onclick=()=>api("/api/usbmode",{m:"host"}).then(()=>{closeModal();waitReboot("🔄 מאתחל למצב רגיל…")}).catch(e=>toast(e.message,"err"))};
+
+/* ---------- eMMC actions ---------- */
+const emPost=(p,msg)=>api("/api/emmc",p).then(()=>msg&&toast(msg)).catch(e=>toast(e.message,"err"));
+$$("[data-em]").forEach(b=>b.onclick=()=>emPost({c:b.dataset.em},{probe:"🔍 מזהה…",mount:"📂 טוען…",unmount:"⏏️ מנתק…"}[b.dataset.em]));
+$("#emEn").onchange=e=>emPost({c:"enable",v:e.target.checked?1:0},e.target.checked?"eMMC הופעל":"eMMC הושבת – הפינים שוחררו");
+$("#emFreq").onchange=e=>emPost({c:"freq",v:e.target.value},"⏱️ משנה תדר…");
+$$(".emPin").forEach(x=>x.oninput=()=>x.dataset.dirty=1);
+$("#emPins").onclick=()=>emPost({c:"pins",clk:$("#emClk").value,cmd:$("#emCmd").value,d0:$("#emD0").value},"📌 פינים נשמרו – מזהה מחדש").then(()=>$$(".emPin").forEach(x=>delete x.dataset.dirty));
+$("#emFormat").onclick=()=>{modal("🧨 פרמוט ה-eMMC",`<p>הפעולה <b style="color:var(--err)">תמחק את כל המידע</b> בשבב ותיצור FAT32. אם השבב הגיע מטלפון – כל המחיצות שלו יימחקו.</p><div class="frow"><label>הקלד <b class="ltr">FORMAT</b> לאישור</label><input class="input ltr" id="emFmC" placeholder="FORMAT"></div>`,`<button class="btn dan" id="emFmGo">🧨 פרמט עכשיו</button><button class="btn" onclick="closeModal()">ביטול</button>`,true);
+  $("#emFmGo").onclick=()=>emPost({c:"format",confirm:$("#emFmC").value},"🧨 מפרמט… זה יכול לקחת עד דקה").then(closeModal)};
+$$("#emSpSize button").forEach(b=>b.onclick=()=>$$("#emSpSize button").forEach(x=>x.classList.toggle("on",x===b)));
+$("#emSpeed").onclick=()=>runSpeed("emmc",$("#emSpSize .on").dataset.v);
+function renderSample(s,up){
+  $("#kTemp").textContent=s.temp?.toFixed(1);$("#kHeap").textContent=s.heap;$("#kPsram").textContent=fmtB(s.psram*1024);
+  $("#kRssi").textContent=s.rssi||"AP";$("#kRd").textContent=s.rd.toFixed(1);$("#kWr").textContent=s.wr.toFixed(1);if(up!=null)$("#kUp").textContent=fmtDur(up);
+  $("#kERd").textContent=(s.erd||0).toFixed(1);$("#kEWr").textContent=(s.ewr||0).toFixed(1);$("#kFWr").textContent=(s.fwr||0).toFixed(1);
+  S.hist.push([s.t,s.temp,s.heap,s.psram,s.rssi,s.rd,s.wr,s.used,s.buf,s.erd||0,s.ewr||0,s.frd||0,s.fwr||0]);if(S.hist.length>600)S.hist.shift();drawAll()}
+function renderStatus(st){
+  S.st=st;const d=st.device,w=st.wifi;
+  S.pc=st.pc;renderDrives(st.drives);renderEmmc(st.emmc);renderPc(st.pc);renderUsb(st.usb);renderLed(st.led);renderSpeed(st.speed);
+  $("#footVer").textContent=`fw ${d.fw} · ${d.chip}`;
+  $("#topWifi").textContent=w.ap?`AP ${w.ssid}`:`${w.ssid} ${w.rssi}dBm`;$("#kWifi").textContent=w.ap?"מצב AP – "+w.ip:w.ssid+" · "+w.ip;
+  $("#kUp").textContent=fmtDur(d.uptime);
+  renderLogger(st.logger);
+  $("#sysKv").innerHTML=[["שבב",`${d.chip} rev${d.rev} · ${d.cores} ליבות · ${d.mhz}MHz`],["Flash",fmtB(d.flash)],["PSRAM",fmtB(d.psram)+" (פנוי "+fmtB(d.psramFree)+")"],["Heap",fmtB(d.heapFree)+" / "+fmtB(d.heapTotal)+" (מינ׳ "+fmtB(d.heapMin)+")"],["קושחה",d.sketch?fmtB(d.sketch)+" (מקום OTA "+fmtB(d.sketchFree)+")":"-"],["גרסה",`fw ${d.fw} · Arduino ${d.arduino}`],["ESP-IDF",d.idf],["נבנה",d.built],["סיבת אתחול",d.reset],["טמפ׳",d.temp.toFixed(1)+"°C"],["MAC",d.mac],["Hostname",d.host+".local"]].map(([k,v])=>`<div>${k}</div><div class="ltr">${esc(v)}</div>`).join("");
+  $("#wifiKv").innerHTML=[["מצב",w.ap?"נקודת גישה (AP)":"מחובר לרשת"],["SSID",w.ssid],["IP",w.ip],["RSSI",w.rssi+" dBm"],["ערוץ",w.ch],["רשת שמורה",w.saved||"-"],["שעון NTP",w.time?"מסונכרן ✓":"לא"],["דפדפנים מחוברים",w.clients]].map(([k,v])=>`<div>${k}</div><div class="ltr">${esc(v)}</div>`).join("");
+  checkEv(st.evc);
+}
+setInterval(()=>{const n=new Date();$("#topClock").textContent=n.toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"})},1000);
+
+/* ---------- websocket ---------- */
+let wsRetry=0;
+function wsConnect(){
+  const ws=new WebSocket(`ws://${location.host}/ws`);S.ws=ws;
+  ws.onopen=()=>{wsRetry=0;$("#wsDot").className="dot ok";$("#wsTxt").textContent="מחובר חי"};
+  ws.onclose=()=>{$("#wsDot").className="dot err";$("#wsTxt").textContent="מנותק";setTimeout(wsConnect,Math.min(5000,500+wsRetry++*700))};
+  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}
+    if(m.type==="led")setLed(m.c);
+    else if(m.type==="tick"){renderSample(m.s,m.up);const prevM=S.st?.usb?.mounted,prevE=S.emmc?.mounted;S.pc=m.pc;renderDrives(m.drives);renderEmmc(m.emmc);renderPc(m.pc);renderUsb(m.usb);renderSpeed(m.sp);renderLed(m.led);
+      if(S.st){S.st.usb=m.usb;S.st.drives=m.drives;S.st.emmc=m.emmc;S.st.pc=m.pc}
+      if(prevE!=null&&prevE!==m.emmc?.mounted){if(m.emmc.mounted)toast("🧩 eMMC מחובר","ok");if(S.page==="files"&&S.drv==="emmc")loadDir("/")}
+      renderLogger(m.lg);
+      if(prevM!==m.usb.mounted){if(S.page==="files"&&S.drv==="usb")loadDir(m.usb.mounted?S.path:"/");if(m.usb.mounted)toast("💾 כונן מחובר: "+(m.usb.label||m.usb.product),"ok");else if(prevM)toast("כונן נותק / הוצא","warn")}
+      checkEv(m.evc)}}}
+function checkEv(c){if(c!==S.lastEvc){S.lastEvc=c;loadEvents()}}
+async function loadEvents(){try{const j=await get("/api/events");const html=j.events.slice().reverse().map(e=>`<div class="ev"><span class="lv lv${e.l}"></span><span class="tm">${fmtTm(e.t)}</span><span class="msg">${esc(e.m)}</span></div>`).join("")||'<div class="empty">אין אירועים</div>';$("#evAll").innerHTML=html;$("#evMini").innerHTML=html}catch(e){}}
+
+/* ---------- files ---------- */
+const ICON=[[/\.(jpe?g|png|gif|bmp|webp|svg|ico)$/i,"🖼️"],[/\.(mp4|mkv|avi|mov|webm|m4v)$/i,"🎬"],[/\.(mp3|wav|flac|ogg|m4a|aac)$/i,"🎵"],[/\.(zip|rar|7z|tar|gz|iso|img)$/i,"📦"],[/\.(pdf)$/i,"📕"],[/\.(csv|xlsx?)$/i,"📊"],[/\.(txt|md|log|ini|cfg)$/i,"📄"],[/\.(json|xml|html?|js|css|c|h|cpp|py|ino|sh|bat|yml|yaml)$/i,"💻"],[/\.(exe|msi|apk|bin)$/i,"⚙️"]];
+const icon=(n,d)=>d?"📁":(ICON.find(([r])=>r.test(n))||[0,"📄"])[1];
+const isText=n=>/\.(txt|md|log|ini|cfg|csv|json|xml|html?|js|css|c|h|cpp|hpp|py|ino|sh|bat|yml|yaml|conf|toml)$/i.test(n)||!/\./.test(n);
+const isImg=n=>/\.(jpe?g|png|gif|bmp|webp|svg|ico)$/i.test(n),isVid=n=>/\.(mp4|webm|mov|m4v)$/i.test(n),isAud=n=>/\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(n),isPdf=n=>/\.pdf$/i.test(n);
+const join=(d,n)=>(d==="/"?"":d)+"/"+n;
+const furl=(p,dl,drv)=>`/api/file?drv=${drv||S.drv}&path=${encodeURIComponent(p)}${dl?"&dl=1":""}&_=${Date.now()}`;
+function setDrive(k){if(!DRV[k]||k===S.drv)return;S.drv=k;S.path="/";S.items=[];S.sel.clear();try{localStorage.drv=k}catch(e){}syncFileDrives();if(S.page==="files")loadDir("/")}
+function syncFileDrives(){$$("#fDrives button").forEach(b=>{b.classList.toggle("on",b.dataset.v===S.drv);b.style.opacity=drvUp(b.dataset.v)?1:.5});
+  const d=drvOf(S.drv),up=!!d?.mounted;$("#fDrvInfo").textContent=up?`${fmtB(d.free)} פנוי מתוך ${fmtB(d.total)} · ${d.fs}`:"";
+  $("#fEmpty").classList.toggle("hide",up||!d);$("#fTbl").classList.toggle("hide",!up&&!!d);$("#fEmptyTxt").textContent=d?drvHint(d):"";
+  ["#fUpload","#fMkdir","#fNew"].forEach(x=>$(x).disabled=!up)}
+$$("#fDrives button").forEach(b=>b.onclick=()=>setDrive(b.dataset.v));
+async function loadDir(p){
+  if(S.drives&&!drvUp(S.drv)){S.items=[];renderFiles();syncFileDrives();return}
+  try{const j=await get("/api/list",{drv:S.drv,path:p});S.path=j.path;S.items=j.items;S.sel.clear();renderFiles();syncFileDrives()}
+  catch(e){if(p!=="/"){toast("לא ניתן לפתוח: "+e.message,"err");loadDir("/")}else{S.items=[];renderFiles()}}}
+function renderFiles(){
+  const parts=S.path.split("/").filter(Boolean);let acc="";
+  $("#crumbs").innerHTML=`<a data-p="/">${DRV[S.drv].i} ${DRV[S.drv].s}</a>`+parts.map(x=>{acc+="/"+x;return`<span class="sep">/</span><a data-p="${esc(acc)}">${esc(x)}</a>`}).join("");
+  $$("#crumbs a").forEach(a=>a.onclick=()=>loadDir(a.dataset.p));
+  const f=$("#fFilter").value.toLowerCase(),hid=$("#fHidden").checked,{k,d}=S.sort;
+  let it=S.items.filter(i=>(hid||!(i.h||i.n.startsWith(".")))&&(!f||i.n.toLowerCase().includes(f)));
+  it.sort((a,b)=>(b.d-a.d)||(k==="n"?a.n.localeCompare(b.n,"he",{numeric:true}):(a[k]-b[k]))*d);
+  $("#fBody").innerHTML=it.map(i=>{const p=join(S.path,i.n);return`<tr data-p="${esc(p)}" data-d="${i.d?1:0}" class="${S.sel.has(p)?"sel":""}">
+    <td><input type="checkbox" class="fsel" ${S.sel.has(p)?"checked":""}></td>
+    <td><div class="fname"><span class="fi">${icon(i.n,i.d)}</span><span class="ltr" title="${esc(i.n)}">${esc(i.n)}</span></div></td>
+    <td class="hide-m ltr muted">${i.d?"—":fmtB(i.s)}</td><td class="hide-m muted" style="white-space:nowrap">${fmtTs(i.t)}</td>
+    <td><div class="acts">${i.d?"":`<button class="btn sm ic" data-a="dl" title="הורדה">⬇️</button>`}${!i.d&&isText(i.n)?`<button class="btn sm ic" data-a="ed" title="עריכה">✏️</button>`:""}
+    <button class="btn sm ic" data-a="rn" title="שינוי שם / העברה">🏷️</button>${i.d?"":`<button class="btn sm ic" data-a="cp" title="שכפול">📑</button><button class="btn sm ic" data-a="xc" title="העתקה / העברה לכונן אחר">📤</button>`}<button class="btn sm ic" data-a="rm" title="מחיקה">🗑️</button></div></td></tr>`}).join("")
+    ||`<tr><td colspan="5"><div class="empty"><div class="big">📭</div>התיקייה ריקה – גרור לכאן קבצים</div></td></tr>`;
+  const tot=it.filter(i=>!i.d).reduce((a,i)=>a+i.s,0);
+  $("#fFoot").textContent=`${it.filter(i=>i.d).length} תיקיות · ${it.filter(i=>!i.d).length} קבצים · ${fmtB(tot)}`;
+  $("#selN").textContent=S.sel.size;$("#fDelSel").classList.toggle("hide",!S.sel.size);$("#fAll").checked=S.sel.size&&S.sel.size===it.length;
+}
+$("#fBody").addEventListener("click",e=>{
+  const tr=e.target.closest("tr[data-p]");if(!tr)return;const p=tr.dataset.p,dir=tr.dataset.d==="1",n=p.split("/").pop();
+  if(e.target.classList.contains("fsel")){e.target.checked?S.sel.add(p):S.sel.delete(p);renderFiles();return}
+  const a=e.target.closest("[data-a]")?.dataset.a;
+  if(a==="dl"){location.href=furl(p,1)}
+  else if(a==="ed"){openEditor(p)}
+  else if(a==="rn"){renameDlg(p)}
+  else if(a==="xc"){xferDlg(p)}
+  else if(a==="cp"){const t=p.replace(/(\.[^.\/]*)?$/,m=>"_copy"+m);api("/api/copy",{drv:S.drv,from:p,to:t}).then(()=>{toast("שוכפל ✓","ok");loadDir(S.path)}).catch(x=>toast(x.message,"err"))}
+  else if(a==="rm"){if(confirm(`למחוק את ${n}${dir?" וכל התוכן שלה":""}?`))api("/api/delete",{drv:S.drv,path:p}).then(()=>{toast("נמחק","ok");loadDir(S.path)}).catch(x=>toast(x.message,"err"))}
+  else if(e.target.closest(".fname")){dir?loadDir(p):preview(p)}
+});
+$$("#fTbl th[data-s]").forEach(th=>th.onclick=()=>{const k=th.dataset.s;S.sort={k,d:S.sort.k===k?-S.sort.d:1};renderFiles()});
+$("#fAll").onchange=e=>{S.sel.clear();if(e.target.checked)$$("#fBody tr[data-p]").forEach(t=>S.sel.add(t.dataset.p));renderFiles()};
+$("#fDelSel").onclick=async()=>{if(!confirm(`למחוק ${S.sel.size} פריטים?`))return;for(const p of S.sel){try{await api("/api/delete",{drv:S.drv,path:p})}catch(e){toast(p+": "+e.message,"err")}}toast("נמחק ✓","ok");loadDir(S.path)};
+$("#fUp").onclick=()=>{if(S.path!=="/")loadDir(S.path.replace(/\/[^\/]+$/,"")||"/")};
+$("#fRef").onclick=()=>loadDir(S.path);
+$("#fHidden").onchange=renderFiles;
+$("#fFilter").oninput=renderFiles;
+$("#fFilter").onkeydown=e=>{if(e.key==="Enter"&&e.target.value.trim())searchAll(e.target.value.trim())};
+$("#fMkdir").onclick=()=>{const n=prompt("שם תיקייה חדשה:");if(n)api("/api/mkdir",{drv:S.drv,path:join(S.path,n)}).then(()=>loadDir(S.path)).catch(x=>toast(x.message,"err"))};
+$("#fNew").onclick=()=>{const n=prompt("שם קובץ חדש:","notes.txt");if(n)openEditor(join(S.path,n),true)};
+$("#fUpload").onclick=()=>$("#fInput").click();
+$("#fInput").onchange=e=>{uploadFiles([...e.target.files]);e.target.value=""};
+const dz=$("#dropZone");
+["dragenter","dragover"].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();if(drvUp(S.drv))dz.classList.add("over")}));
+["dragleave","drop"].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();if(ev==="dragleave"&&dz.contains(e.relatedTarget))return;dz.classList.remove("over")}));
+dz.addEventListener("drop",e=>{if(e.dataTransfer.files.length)uploadFiles([...e.dataTransfer.files])});
+async function uploadFiles(files){for(const f of files){await uploadOne(f,S.path)}loadDir(S.path)}
+function uploadOne(file,dir,name,drv){drv=drv||S.drv;return new Promise(res=>{
+  const row=document.createElement("div");row.className="up";row.innerHTML=`<span>⬆</span><span class="ltr" style="max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(name||file.name)}</span><div class="bar"><i style="width:0"></i></div><span class="ltr pct">0%</span>`;
+  $("#upList").appendChild(row);const t0=Date.now();
+  const x=new XMLHttpRequest();x.open("POST","/api/upload?drv="+drv+"&dir="+encodeURIComponent(dir));
+  x.upload.onprogress=e=>{if(e.lengthComputable){const p=e.loaded/e.total*100;row.querySelector("i").style.width=p+"%";row.querySelector(".pct").textContent=`${p.toFixed(0)}% · ${fmtB(e.loaded/((Date.now()-t0)/1000||1))}/s`}};
+  x.onload=()=>{let ok=x.status===200;row.querySelector(".pct").textContent=ok?"✓":"✗";row.querySelector("i").style.width="100%";if(!ok)toast("העלאה נכשלה: "+(name||file.name),"err");setTimeout(()=>row.remove(),ok?1500:6000);res(ok)};
+  x.onerror=()=>{row.querySelector(".pct").textContent="✗";toast("שגיאת רשת","err");res(false)};
+  const fd=new FormData();fd.append("file",file,name||file.name);x.send(fd)})}
+async function searchAll(q){
+  try{await api("/api/search",{drv:S.drv,q});$("#searchBox").classList.remove("hide");$("#sQ").textContent=q;$("#sRes").innerHTML='<div class="empty">🔎 מחפש…</div>';
+    const j=await pollJob();$("#sRes").innerHTML=(j.results||[]).map(r=>{const d=r.p.endsWith("/"),p=d?r.p.slice(0,-1):r.p,dir=d?p:(p.replace(/\/[^\/]+$/,"")||"/");
+      return`<div class="ev" style="cursor:pointer" data-dir="${esc(dir)}" data-f="${d?"":esc(p)}"><span>${icon(p,d)}</span><span class="msg ltr">${esc(p)}</span><span class="tm">${d?"":fmtB(r.s)}</span></div>`}).join("")||'<div class="empty">לא נמצא</div>';
+    $$("#sRes .ev").forEach(e=>e.onclick=()=>{loadDir(e.dataset.dir);if(e.dataset.f)preview(e.dataset.f)});
+    toast(`נסרקו ${j.scanned} פריטים ב-${(j.ms/1000).toFixed(1)}s`)}catch(e){toast(e.message,"err")}}
+function xferDlg(p){const n=p.split("/").pop(),others=DRVK.filter(k=>k!==S.drv),first=others.find(drvUp)||others[0];
+  modal("📤 העתקה לכונן אחר",`<div class="frow"><label>קובץ</label><span class="ltr">${esc(n)}</span> <span class="dim">(${DRV[S.drv].n})</span></div>
+    <div class="frow"><label>לכונן</label><div class="seg" id="xTo">${others.map(k=>`<button data-v="${k}" class="${k===first?"on":""}" ${drvUp(k)?"":"disabled"}>${DRV[k].i} ${DRV[k].n}</button>`).join("")}</div></div>
+    <div class="frow"><label>לתיקייה</label><input class="input ltr" id="xDir" value="${esc(S.path)}" style="flex:1"></div>
+    <div class="frow"><label>העבר (מחק מהמקור)</label><label class="sw"><input type="checkbox" id="xMove"><span></span></label></div>`,
+    `<button class="btn pri" id="xGo">📤 בצע</button><button class="btn" onclick="closeModal()">ביטול</button>`,true);
+  $$("#xTo button").forEach(b=>b.onclick=()=>$$("#xTo button").forEach(x=>x.classList.toggle("on",x===b)));
+  $("#xGo").onclick=()=>{const to=$("#xTo .on")?.dataset.v;if(!to||!drvUp(to))return toast("כונן היעד לא מחובר","warn");
+    let dir=($("#xDir").value||"/").trim();if(!dir.startsWith("/"))dir="/"+dir;dir=dir.replace(/\/+$/,"")||"/";
+    const mv=$("#xMove").checked;$("#xGo").disabled=true;$("#xGo").textContent="⏳ מעתיק…";
+    api("/api/copy",{drv:S.drv,todrv:to,from:p,to:join(dir,n),move:mv?1:0}).then(()=>{closeModal();toast(`✓ ${mv?"הועבר":"הועתק"} ל-${DRV[to].n}`,"ok");loadDir(S.path)}).catch(e=>{toast(e.message,"err");$("#xGo").disabled=false;$("#xGo").textContent="📤 בצע"})}}
+async function pollJob(){for(;;){await new Promise(r=>setTimeout(r,600));const j=await get("/api/job");if(!j.running)return j}}
+
+/* ---------- modal / preview / editor ---------- */
+function modal(title,body,foot,small){$("#mTitle").textContent=title;$("#mBody").innerHTML=body;$("#mFoot").innerHTML=foot||"";$("#mbox").classList.toggle("sm",!!small);$("#modal").classList.add("on")}
+function closeModal(){$("#modal").classList.remove("on");$("#mBody").innerHTML=""}
+$("#mClose").onclick=closeModal;$("#modal").onclick=e=>{if(e.target.id==="modal")closeModal()};
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
+async function preview(p,drv){drv=drv||S.drv;
+  const n=p.split("/").pop(),u=furl(p,0,drv);let body="";
+  if(isImg(n))body=`<img src="${u}">`;else if(isVid(n))body=`<video src="${u}" controls autoplay></video>`;else if(isAud(n))body=`<audio src="${u}" controls autoplay style="width:100%"></audio>`;
+  else if(isPdf(n))body=`<iframe src="${u}" style="width:100%;height:70vh;border:0;border-radius:10px"></iframe>`;
+  else if(isText(n)){try{const r=await fetch(u),t=await r.text();
+      if(/\.csv$/i.test(n)){const rows=t.trim().split(/\r?\n/).slice(0,301).map(l=>l.split(","));body=`<div style="overflow:auto"><table class="tbl csvt"><thead><tr>${rows[0].map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.slice(1).map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`}
+      else body=`<pre>${esc(t.slice(0,300000))}</pre>`}catch(e){body="שגיאה בטעינה"}}
+  else body=`<div class="empty"><div class="big">${icon(n)}</div>אין תצוגה מקדימה לסוג קובץ זה</div>`;
+  const q=esc(p).replace(/'/g,"\\'");
+  modal(DRV[drv].i+" "+n,`<div class="prev">${body}</div>`,`<a class="btn pri" href="${furl(p,1,drv)}">⬇ הורדה</a>${isText(n)?`<button class="btn" onclick="openEditor('${q}',false,'${drv}')">✏️ עריכה</button>`:""}${/\.csv$/i.test(n)?`<button class="btn" onclick="closeModal();go('logger');plotCsv('${q}','${drv}')">📊 גרף</button>`:""}`);
+}
+async function openEditor(p,isNew,drv){drv=drv||S.drv;
+  const n=p.split("/").pop();let txt="";
+  if(!isNew){try{txt=await (await fetch(furl(p,0,drv))).text()}catch(e){toast("שגיאה בטעינה","err");return}}
+  modal("✏️ "+n,`<textarea class="editor" id="edTxt" spellcheck="false"></textarea><div class="dim" id="edInfo" style="font-size:11px;margin-top:6px;direction:ltr;text-align:left"></div>`,`<button class="btn pri" id="edSave">💾 שמור (Ctrl+S)</button><button class="btn" onclick="closeModal()">ביטול</button>`);
+  const ta=$("#edTxt");ta.value=txt;const info=()=>$("#edInfo").textContent=`${ta.value.split("\n").length} lines · ${fmtB(new Blob([ta.value]).size)}`;info();ta.oninput=info;ta.focus();
+  ta.onkeydown=e=>{if(e.key==="Tab"){e.preventDefault();const s=ta.selectionStart;ta.setRangeText("  ",s,ta.selectionEnd,"end");}if((e.ctrlKey||e.metaKey)&&e.key==="s"){e.preventDefault();save()}};
+  async function save(){const dir=p.replace(/\/[^\/]+$/,"")||"/";const ok=await uploadOne(new Blob([ta.value],{type:"text/plain"}),dir,n,drv);if(ok){toast("נשמר ✓","ok");if(S.path===dir&&S.drv===drv)loadDir(dir)}}
+  $("#edSave").onclick=save}
+function renameDlg(p){const n=prompt("שם חדש (אפשר גם נתיב מלא להעברה, למשל /backup/file.txt):",p.split("/").pop());if(!n)return;const to=n.startsWith("/")?n:join(p.replace(/\/[^\/]+$/,"")||"/",n);
+  api("/api/rename",{drv:S.drv,from:p,to}).then(()=>{toast("עודכן ✓","ok");loadDir(S.path)}).catch(x=>toast(x.message,"err"))}
+
+/* ---------- drive actions ---------- */
+$("#bEject").onclick=()=>api("/api/eject",{}).then(()=>toast("⏏️ הכונן הוצא – אפשר לנתק","ok")).catch(e=>toast(e.message,"err"));
+$$(".rescanBtn").forEach(b=>b.onclick=()=>api("/api/rescan",{}).then(()=>toast("🔄 סורק מחדש את יציאת ה-USB…")).catch(e=>toast(e.message,"err")));
+$("#bMount").onclick=()=>api("/api/mount",{}).then(()=>toast("טוען מחדש…")).catch(e=>toast(e.message,"err"));
+$("#bLabel").onclick=()=>api("/api/label",{label:$("#labelIn").value}).then(()=>toast("תווית עודכנה ✓","ok")).catch(e=>toast(e.message,"err"));
+$("#bFormat").onclick=()=>{modal("🧨 פרמוט כונן",`<p>פעולה זו <b style="color:var(--err)">תמחק את כל הנתונים</b> בכונן ותיצור מערכת קבצים FAT32 חדשה.</p>
+  <div class="frow"><label>תווית חדשה</label><input class="input ltr" id="fmL" value="ESP32USB" maxlength="11"></div>
+  <div class="frow"><label>הקלד <b class="ltr">FORMAT</b> לאישור</label><input class="input ltr" id="fmC" placeholder="FORMAT"></div>`,`<button class="btn dan" id="fmGo">🧨 פרמט עכשיו</button><button class="btn" onclick="closeModal()">ביטול</button>`,true);
+  $("#fmGo").onclick=()=>api("/api/format",{label:$("#fmL").value,confirm:$("#fmC").value}).then(()=>{closeModal();toast("מפרמט… הנורית תהבהב צהוב","warn")}).catch(e=>toast(e.message,"err"))};
+$$("#spSize button").forEach(b=>b.onclick=()=>{$$("#spSize button").forEach(x=>x.classList.toggle("on",x===b))});
+$("#bSpeed").onclick=()=>runSpeed("usb",$("#spSize .on").dataset.v);
+$$("#anDrv button").forEach(b=>b.onclick=()=>$$("#anDrv button").forEach(x=>x.classList.toggle("on",x===b)));
+const CATC={images:"#ff6b8b",video:"#a66bff",audio:"#22d3ee",docs:"#6c8cff",archives:"#ffb020",code:"#2fd27a",apps:"#ff8a1f",other:"#8a93b5"};
+const CATN={images:"תמונות",video:"וידאו",audio:"אודיו",docs:"מסמכים",archives:"ארכיונים",code:"קוד",apps:"תוכנות",other:"אחר"};
+$("#bAnalyze").onclick=async()=>{const adrv=$("#anDrv .on").dataset.v;try{await api("/api/analyze",{drv:adrv});$("#bAnalyze").disabled=true;$("#anEmpty").classList.remove("hide");$("#anEmpty").innerHTML="🔍 סורק את הכונן…";
+  const j=await pollJob();$("#bAnalyze").disabled=false;$("#anEmpty").classList.add("hide");$("#anRes").classList.remove("hide");
+  const tot=j.cats.reduce((a,c)=>a+c.bytes,0)||1;let off=0;
+  $("#anDonut").innerHTML=`<circle cx="60" cy="60" r="48" fill="none" stroke="rgba(127,127,127,.15)" stroke-width="16"/>`+j.cats.filter(c=>c.bytes).map(c=>{const L=c.bytes/tot*301.6,s=`<circle cx="60" cy="60" r="48" fill="none" stroke="${CATC[c.name]}" stroke-width="16" stroke-dasharray="${L} 400" stroke-dashoffset="${-off}" transform="rotate(-90 60 60)"/>`;off+=L;return s}).join("");
+  $("#anFiles").textContent=j.files.toLocaleString();
+  $("#anLeg").innerHTML=j.cats.filter(c=>c.files).map(c=>`<div><i style="background:${CATC[c.name]}"></i><span>${CATN[c.name]}<br><small class="dim ltr">${fmtB(c.bytes)} · ${c.files}</small></span></div>`).join("");
+  $("#anSum").textContent=`${j.files} קבצים · ${j.dirs} תיקיות · ${fmtB(j.bytes)} · נסרק ב-${(j.ms/1000).toFixed(1)} שניות`;
+  $("#anBig").innerHTML=j.big.map(b=>`<tr><td><div class="fname" data-p="${esc(b.p)}"><span class="fi">${icon(b.p)}</span><span class="ltr">${esc(b.p)}</span></div></td><td class="ltr muted">${fmtB(b.s)}</td></tr>`).join("");
+  $$("#anBig .fname").forEach(e=>e.onclick=()=>{setDrive(adrv);go("files");loadDir(e.dataset.p.replace(/\/[^\/]+$/,"")||"/")})}catch(e){toast(e.message,"err");$("#bAnalyze").disabled=false}};
+
+/* ---------- logger ---------- */
+const CSVH="datetime,epoch,uptime_s,chip_temp_c,free_heap_kb,free_psram_kb,rssi_dbm,usb_read_kbs,usb_write_kbs,disk_used_pct,emmc_read_kbs,emmc_write_kbs,flash_read_kbs,flash_write_kbs".split(",");
+S.lgOrd=DRVK.map(k=>({k,en:true}));
+function renderOrder(){$("#lgOrder").innerHTML=S.lgOrd.map((o,i)=>{const n=S.lgOrd.slice(0,i+1).filter(x=>x.en).length;
+  return`<div class="orow ${o.en?"":"off"}"><span class="num">${o.en?n:"–"}</span><span>${DRV[o.k].i} ${DRV[o.k].n}</span><span class="dot ${drvUp(o.k)?"ok":""}" title="${drvUp(o.k)?"מחובר":"לא מחובר"}"></span><span class="sp"></span>
+    <button class="btn sm" data-o="up" data-i="${i}" ${i?"":"disabled"}>▲</button><button class="btn sm" data-o="dn" data-i="${i}" ${i<2?"":"disabled"}>▼</button>
+    <label class="sw"><input type="checkbox" data-o="en" data-i="${i}" ${o.en?"checked":""}><span></span></label></div>`}).join("");
+  $$("#lgOrder [data-o]").forEach(b=>{const i=+b.dataset.i;const f=()=>{const L=S.lgOrd;if(b.dataset.o==="up")[L[i-1],L[i]]=[L[i],L[i-1]];else if(b.dataset.o==="dn")[L[i+1],L[i]]=[L[i],L[i+1]];else{L[i].en=b.checked;if(!L.some(x=>x.en)){L[i].en=true;toast("צריך לפחות כונן אחד","warn")}}renderOrder();lgMarkDirty()};b.type==="checkbox"?b.onchange=f:b.onclick=f})}
+const unitOf=s=>s>=3600&&s%3600===0?3600:s>=60&&s%60===0?60:1;
+function fmtSec(s){s=+s;if(s<60)return s+" שנ׳";if(s<3600)return s%60?fmtDur(s)+" דק׳":s/60+" דק׳";return (s%3600?(s/3600).toFixed(1):s/3600)+" שע׳"}
+S.lgDirect=false;S.lastFlush=60;
+const msUnitOf=ms=>ms>=60000&&ms%60000===0?60000:ms>=1000&&ms%1000===0?1000:1;
+const fmtMs=ms=>ms<1000?ms+" ms":fmtSec(ms/1000);
+function lgForm(){const d=S.lgDirect;return{order:S.lgOrd.filter(o=>o.en).map(o=>o.k).join(","),intms:Math.max(10,Math.round((+$("#lgInt").value||1)*(+$("#lgIntU").value))),flush:d?0:Math.max(1,Math.round((+$("#lgFlush").value||1)*(+$("#lgUnit").value))),flushkb:Math.max(0,+$("#lgFkb").value||0),maxkb:Math.max(8,+$("#lgMax").value||256)}}
+function syncDirect(){const d=S.lgDirect;$$("#lgMode button").forEach(b=>b.classList.toggle("on",(b.dataset.v==="direct")===d));$("#lgRamOpts").classList.toggle("off",d)}
+function lgFill(c){const iu=msUnitOf(c.intms||1000);$("#lgIntU").value=iu;$("#lgInt").value=(c.intms||1000)/iu;S.lgDirect=c.flush===0;const f=c.flush||S.lastFlush||60,u=unitOf(f);$("#lgUnit").value=u;$("#lgFlush").value=f/u;$("#lgFkb").value=c.flushkb;$("#lgMax").value=c.maxkb;if(c.order){S.lgOrd=[...c.order.map(k=>({k,en:true})),...DRVK.filter(k=>!c.order.includes(k)).map(k=>({k,en:false}))]}renderOrder();syncDirect();estimate()}
+function lgMarkDirty(t){S.lgDirty=true;$("#lgDirty").textContent=t||"● שינויים שלא נשמרו";$("#lgCancel").classList.remove("hide");syncDirect();estimate()}
+function lgReset(){S.lgDirty=false;$("#lgDirty").textContent="";$("#lgCancel").classList.add("hide");if(S.lg)lgFill(S.lg)}
+function lgNowText(lg){if(!lg.en)return["off","⏸ הרישום כבוי"+(lg.ramRows?` · ${lg.ramRows} שורות עדיין ב-RAM`:"")];
+  return["",`✅ <b>פעיל כעת:</b> שורה כל <b>${fmtMs(lg.intms)}</b>`+(lg.intms<1000?` (${Math.round(1000/lg.intms)} בשנייה)`:"")+` → `+(lg.flush?`נאגר ב-RAM ונכתב לכונן <b>כל ${fmtSec(lg.flush)}</b>`+(lg.flushkb?` או ב-${lg.flushkb}KB`:"")+` · באפר ${lg.maxkb}KB`:"<b>כתיבה ישירה לכונן</b>")+` → ${lg.target?`<b>${DRV[lg.target].i} ${DRV[lg.target].n}</b>`:'<b style="color:var(--warn)">אין כונן זמין</b>'}`]}
+$$("#lgMode button").forEach(b=>b.onclick=()=>{const d=b.dataset.v==="direct";if(d===S.lgDirect)return;S.lgDirect=d;lgMarkDirty()});
+$("#lgCancel").onclick=lgReset;
+function estimate(){const f=lgForm(),rowB=90,iv=f.intms/1000,perDay=86400/iv,perSec=1/iv,writes=f.flush?Math.min(perDay,86400/f.flush):perDay;
+  const capRows=Math.floor(f.maxkb*1024/rowB),fill=capRows*iv,need=f.flush?f.flush/iv:1,rate=perSec*rowB;
+  let t=(perSec>=1?`⚡ <b>${Math.round(perSec)} שורות בשנייה</b> (${fmtB(rate)}/s)<br>`:"")+
+    `📊 ${Math.round(perDay).toLocaleString()} שורות ביום (~${fmtB(perDay*rowB)} ביום)`+(f.flush?` · ~${fmtB(Math.min(need,capRows)*rowB)} בכל כתיבה`:"")+
+    `<br>💾 כתיבות לכונן ביום: <b>${Math.round(writes).toLocaleString()}</b>`+(f.flush&&perDay/writes>1?` במקום ${Math.round(perDay).toLocaleString()} — <b style="color:var(--ok)">פי ${Math.round(perDay/writes).toLocaleString()} פחות שחיקה</b>`:"")+
+    `<br>🧠 הבאפר מחזיק ~${capRows.toLocaleString()} שורות = <b>${fmtDur(fill)}</b> של נתונים אם הכונן מנותק`;
+  if(f.intms<1000&&!f.flush)t+=`<br><span style="color:var(--warn)">⚠️ במהירות כזו עדיף אגירה ב-RAM – כתיבה ישירה פותחת את הקובץ עשרות פעמים בשנייה</span>`;
+  const first=S.lgOrd.find(o=>o.en)?.k;
+  if(rate>300*1024&&first==="usb")t+=`<br><span style="color:var(--err)">⛔ קצב גבוה מדי ליציאת ה-USB (~1MB/s בפועל) – eMMC מהיר פי 3–4</span>`;
+  if(first==="flash"&&perDay*rowB>2e6)t+=`<br><span style="color:var(--warn)">🔲 הפלאש הפנימי קטן (9.9MB) ושוחק – עדיף eMMC או USB כיעד ראשון</span>`;
+  if(perDay*rowB>1e9)t+=`<br><span style="color:var(--warn)">💽 מעל 1GB ביום – הכונן יתמלא מהר</span>`;
+  if(f.flush&&need>capRows*.9)t+=`<br><span style="color:var(--warn)">⚠️ הבאפר יתמלא לפני מועד הכתיבה – הוא ייכתב אוטומטית ב-90%. כדאי להגדיל את הבאפר.</span>`;
+  if(f.flush&&f.flush>3600)t+=`<br><span style="color:var(--warn)">⚠️ בהפסקת חשמל יאבדו עד ${fmtSec(f.flush)} של נתונים</span>`;
+  $("#lgEst").innerHTML=t}
+function flashBox(id,c){const e=$(id);e.style.setProperty("--fc",c);e.classList.remove("flash");void e.offsetWidth;e.classList.add("flash");setTimeout(()=>e.classList.remove("flash"),450)}
+function renderLogger(lg){if(!lg)return;const prev=S.lg;S.lg=lg;
+  $("#kLog").textContent=lg.en?"פעיל ●":"כבוי";$("#lgEn").checked=lg.en;if(lg.flush)S.lastFlush=lg.flush;
+  if(!S.lgDirty&&!$$(".lgIn").includes(document.activeElement))lgFill(lg);
+  const nt=lgNowText(lg);$("#lgNow").className="lgnow "+nt[0];$("#lgNow").innerHTML=nt[1];
+  $$("#lgPresets .chip").forEach(c=>{const[i,f,k,m]=c.dataset.p.split(",").map(Number);c.classList.toggle("on",lg.intms===i&&lg.flush===f&&lg.flushkb===k&&lg.maxkb===m)});
+  const pct=lg.cap?lg.ramBytes/lg.cap*100:0;$("#pRamBar").style.width=pct+"%";
+  $("#pRamTxt").textContent=`${(lg.ramRows||0).toLocaleString()} rows · ${fmtB(lg.ramBytes)} / ${fmtB(lg.cap)} (${pct.toFixed(1)}%)`;
+  $("#pSampleTxt").textContent=lg.en?`שורה כל ${fmtMs(lg.intms)}`+(lg.intms<1000?` · ${Math.round(1000/lg.intms)}/שנ׳`:""):"כבוי";
+  const tg=lg.target||lg.lastDrv;$("#pDrvIc").textContent=tg?DRV[tg].i:"⛔";$("#pDrvName").textContent=tg?DRV[tg].n:"אין כונן";
+  $("#pUsbTxt").textContent=`${(lg.rows||0).toLocaleString()} שורות · ${lg.flushes} כתיבות`;
+  $("#lgTarget").innerHTML=lg.target?`${DRV[lg.target].i} ${DRV[lg.target].n}`+(lg.order&&lg.order[0]!==lg.target?' <span style="color:var(--warn)">(גיבוי – הכונן הראשי לא מחובר)</span>':""):'<span style="color:var(--warn)">אין כונן זמין – נשאר ב-RAM</span>';
+  $("#lgDrvRows").innerHTML=lg.drvRows?DRVK.filter(k=>lg.drvRows[k]).map(k=>`${DRV[k].i} ${lg.drvRows[k].toLocaleString()}`).join(" · ")||"-":"-";
+  if(S.page==="logger"&&!S.lgDirty)renderOrder();
+  const ring=$("#pRing");
+  if(!lg.flush){ring.setAttribute("stroke-dasharray","113 120");$("#pNext").textContent="ישיר"}
+  else if(!lg.ramRows){ring.setAttribute("stroke-dasharray","0 120");$("#pNext").textContent="ריק"}
+  else{const done=Math.min(1,Math.max(0,(lg.flush-lg.next)/lg.flush));ring.setAttribute("stroke-dasharray",`${(done*113).toFixed(1)} 120`);$("#pNext").textContent=lg.waiting?"⏸":fmtDur(lg.next)}
+  $("#lgLast").textContent=lg.flushes?`${fmtTs(lg.lastTs)} · ${lg.lastRows} שורות · ${fmtB(lg.lastBytes)} · ${lg.lastMs}ms`:"עדיין לא";
+  $("#lgFile").textContent=lg.file||"-";$("#lgRows").textContent=(lg.rows||0).toLocaleString();$("#lgDrop").textContent=(lg.dropped||0).toLocaleString();
+  const st=lg.flushing?["warn","כותב לכונן…"]:lg.waiting?["err","ממתין לכונן"]:lg.en?["ok",lg.flush?"אוגר ב-RAM":"כתיבה ישירה"]:["",lg.ramRows?"כבוי (יש נתונים ב-RAM)":"כבוי"];
+  $("#lgState").innerHTML=`<span class="dot ${st[0]}"></span>${st[1]}`;
+  const w=lg.err||(lg.waiting?`🔌 אף כונן מרשימת היעדים לא מחובר – ${lg.ramRows} שורות ממתינות ב-RAM ויישמרו אוטומטית`:"")||(pct>80?"⚠️ הבאפר כמעט מלא":"");
+  $("#lgWarn").textContent=w;$("#lgWarn").classList.toggle("hide",!w);
+  if(prev){const a=S.act||{};if(lg.ramTotal>prev.ramTotal){flashBox("#pbSample",a.c_rw||"#8a2bff");flashBox("#pbRam",a.c_rw||"#8a2bff")}
+    if(lg.flushes>prev.flushes){flashBox("#pbRam",a.c_rr||"#ff2acf");flashBox("#pbUsb",a.c_uw||"#ff5a00");if(S.page==="logger")loadLogFiles()}}}
+$$(".lgIn").forEach(i=>i.addEventListener("input",()=>lgMarkDirty()));
+$$("#lgPresets .chip").forEach(c=>c.onclick=()=>{const[i,f,k,m]=c.dataset.p.split(",").map(Number);lgFill({intms:i,flush:f,flushkb:k,maxkb:m});lgMarkDirty("● לחץ \"שמור\" להחלה")});
+$("#lgSave").onclick=()=>api("/api/logger",lgForm()).then(lg=>{S.lg=lg;lgReset();renderLogger(lg);toast("הגדרות הלוגר נשמרו ✓","ok")}).catch(e=>toast(e.message,"err"));
+$("#lgEn").onchange=e=>api("/api/logger",{en:e.target.checked?1:0}).then(lg=>{renderLogger(lg);toast(e.target.checked?"📝 הלוגר פעיל":"הלוגר נעצר – מה שב-RAM נכתב לכונן","ok")}).catch(x=>toast(x.message,"err"));
+$("#lgFlushNow").onclick=()=>{$("#lgFlushNow").disabled=true;api("/api/logger/flush",{}).then(lg=>{renderLogger(lg);toast(lg.done?`💾 נכתב ל-${DRV[lg.lastDrv]?.n||"כונן"} ✓`:"הכתיבה לא הושלמה","ok");loadLogFiles()}).catch(e=>toast(e.message,"err")).finally(()=>$("#lgFlushNow").disabled=false)};
+$("#lgClear").onclick=()=>{if(confirm(`למחוק ${S.lg?.ramRows||0} שורות מה-RAM בלי לשמור אותן?`))api("/api/logger/clear",{}).then(()=>toast("הבאפר נוקה","warn")).catch(e=>toast(e.message,"err"))};
+$("#lgPeek").onclick=async()=>{try{const t=(await (await fetch("/api/logger/buffer?n=300")).text()).trim();const rows=t?t.split("\n").reverse():[];
+  modal(`🧠 תוכן הבאפר ב-RAM (${rows.length} שורות אחרונות, החדשה למעלה)`,rows.length?`<div style="overflow:auto"><table class="tbl csvt"><thead><tr>${CSVH.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${r.split(",").map(c=>`<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:'<div class="empty"><div class="big">🧠</div>הבאפר ריק</div>')}catch(e){toast("שגיאה","err")}};
+$("#lgRef").onclick=loadLogFiles;
+async function loadLogFiles(){const ups=DRVK.filter(drvUp);if(!ups.length){$("#lgFiles").innerHTML='<div class="empty">אין כונן מחובר</div>';return}
+  let all=[];for(const k of ups){try{const j=await get("/api/list",{drv:k,path:"/logs"});all=all.concat(j.items.filter(i=>!i.d&&/\.csv$/i.test(i.n)).map(i=>({...i,k})))}catch(e){}}
+  all.sort((a,b)=>b.n.localeCompare(a.n)||DRVK.indexOf(a.k)-DRVK.indexOf(b.k));
+  $("#lgFiles").innerHTML=all.length?`<table class="tbl"><tbody>${all.map(i=>`<tr><td><div class="fname"><span class="fi">📊</span><span class="ltr">${esc(i.n)}</span></div></td><td><span class="tag">${DRV[i.k].i} ${DRV[i.k].s}</span></td><td class="ltr muted">${fmtB(i.s)}</td><td class="muted hide-m">${fmtTs(i.t)}</td><td><div class="acts" style="opacity:1"><button class="btn sm" data-plot="/logs/${esc(i.n)}" data-drv="${i.k}">📈 גרף</button><a class="btn sm" href="${furl("/logs/"+i.n,1,i.k)}">⬇️</a></div></td></tr>`).join("")}</tbody></table>`:'<div class="empty">עדיין אין קבצי לוג – הפעל את הלוגר</div>';
+  $$("[data-plot]").forEach(b=>b.onclick=()=>plotCsv(b.dataset.plot,b.dataset.drv))}
+async function plotCsv(p,drv){try{const t=await (await fetch(furl(p,0,drv))).text();const L=t.trim().split(/\r?\n/);const hd=L[0].split(",");const rows=L.slice(1).map(l=>l.split(","));
+  const cols=hd.map((h,i)=>({h,i})).filter(c=>rows.length&&rows.every(r=>r[c.i]===undefined||!isNaN(parseFloat(r[c.i])))&&!/epoch|uptime/.test(c.h));
+  S.csv={p,hd,rows,cols,sel:cols.filter(c=>/temp|heap/.test(c.h)).map(c=>c.i).slice(0,2)};if(!S.csv.sel.length&&cols.length)S.csv.sel=[cols[0].i];
+  $("#lgPlotBox").classList.remove("hide");$("#lgPlotName").textContent=(drv?DRV[drv].s+":":"")+p+` (${rows.length} rows)`;
+  $("#lgCols").innerHTML=cols.map(c=>`<span class="chip" data-i="${c.i}">${esc(c.h)}</span>`).join("");
+  $$("#lgCols .chip").forEach(c=>c.onclick=()=>{const i=+c.dataset.i;S.csv.sel=S.csv.sel.includes(i)?S.csv.sel.filter(x=>x!==i):[...S.csv.sel,i].slice(-3);drawCsv()});drawCsv()}catch(e){toast("שגיאה בטעינת CSV","err")}}
+const PAL=["#6c8cff","#ff6b8b","#2fd27a","#ffb020","#22d3ee"];
+function drawCsv(){const c=S.csv;if(!c)return;$$("#lgCols .chip").forEach(x=>x.classList.toggle("on",c.sel.includes(+x.dataset.i)));
+  let rows=c.rows;const step=Math.ceil(rows.length/800);if(step>1)rows=rows.filter((_,i)=>i%step===0);
+  chart($("#cLog"),c.sel.map((i,j)=>({data:rows.map(r=>parseFloat(r[i])),color:PAL[j%5],axis:j?1:0})),{labels:rows.map(r=>(r[0]||"").slice(11,16)||r[2]),r2:c.sel.length>1})}
+
+/* ---------- LED ---------- */
+const SW=["#ff0000","#ff8000","#ffe000","#00ff40","#00e5ff","#0050ff","#8000ff","#ff00c8","#ffffff"];
+$("#swatches").innerHTML=SW.map(c=>`<div class="swatch" style="background:${c}" data-c="${c}"></div>`).join("");
+const ledPost=p=>api("/api/led",p).then(renderLed).catch(e=>toast(e.message,"err"));
+$$("#swatches .swatch").forEach(s=>s.onclick=()=>ledPost({mode:"manual",color:s.dataset.c}));
+$$("#ledModes button").forEach(b=>b.onclick=()=>ledPost({mode:b.dataset.m}));
+let brT;$("#ledBr").oninput=e=>{$("#ledBrV").textContent=e.target.value;clearTimeout(brT);brT=setTimeout(()=>ledPost({bright:e.target.value}),120)};
+let colT;$("#ledCol").oninput=e=>{clearTimeout(colT);colT=setTimeout(()=>ledPost({mode:"manual",color:e.target.value}),120)};
+$("#ledUse").onchange=e=>ledPost({usage:e.target.checked?1:0});
+$("#ledShowRam").onchange=e=>ledPost({showram:e.target.checked?1:0});
+let actT;$$("#actColors input").forEach(i=>i.oninput=()=>{clearTimeout(actT);actT=setTimeout(()=>ledPost({[i.dataset.k]:i.value}),150)});
+$("#actReset").onclick=()=>ledPost({c_ur:"#00dcff",c_uw:"#ff5a00",c_rr:"#ff2acf",c_rw:"#8a2bff",c_er:"#00ff90",c_ew:"#ffc400",c_fr:"#5078ff",c_fw:"#ff0060",showram:1});
+$$("[data-fx]").forEach(c=>c.onclick=()=>ledPost({fx:c.dataset.fx}));
+
+/* ---------- system ---------- */
+$("#evRef").onclick=loadEvents;
+$("#wScan").onclick=async()=>{$("#wNets").innerHTML='<span class="dim">סורק…</span>';for(let i=0;i<20;i++){const j=await get("/api/wifi/scan");if(!j.scanning){const n=(j.nets||[]).sort((a,b)=>b.rssi-a.rssi).filter((x,i,a)=>x.ssid&&a.findIndex(y=>y.ssid===x.ssid)===i);
+  $("#wNets").innerHTML=n.map(x=>`<span class="chip ltr" data-s="${esc(x.ssid)}">${x.open?"🔓":"🔒"} ${esc(x.ssid)} <small class="dim">${x.rssi}</small></span>`).join("")||'<span class="dim">לא נמצאו רשתות</span>';
+  $$("#wNets .chip").forEach(c=>c.onclick=()=>{$("#wSsid").value=c.dataset.s;$("#wPass").focus()});return}await new Promise(r=>setTimeout(r,800))}};
+$("#wSave").onclick=()=>{if(!$("#wSsid").value)return toast("הכנס SSID","warn");api("/api/wifi",{ssid:$("#wSsid").value,pass:$("#wPass").value}).then(()=>toast(`נשמר – הלוח מאתחל ומתחבר ל-${$("#wSsid").value}. נסה http://esp-usb.local`,"ok")).catch(e=>toast(e.message,"err"))};
+$("#wForget").onclick=()=>{if(confirm("לשכוח את הרשת השמורה? הלוח יעלה במצב AP"))api("/api/wifi/forget",{}).then(()=>toast("מאתחל…","warn"))};
+$("#rebootBtn").onclick=()=>{if(confirm("להפעיל מחדש את הלוח?"))api("/api/reboot",{}).then(()=>toast("מאתחל…","warn"))};
+$("#otaBtn").onclick=()=>{const f=$("#otaFile").files[0];if(!f)return toast("בחר קובץ .bin","warn");if(!confirm(`לעדכן קושחה עם ${f.name} (${fmtB(f.size)})?`))return;
+  const x=new XMLHttpRequest();x.open("POST","/api/ota");x.upload.onprogress=e=>$("#otaBar").style.width=(e.loaded/e.total*100)+"%";
+  x.onload=()=>{if(x.status===200){toast("✓ עודכן! מאתחל…","ok");setTimeout(()=>location.reload(),9000)}else toast("עדכון נכשל: "+x.responseText,"err")};
+  const fd=new FormData();fd.append("firmware",f,f.name);x.send(fd)};
+
+/* ---------- boot ---------- */
+(async function init(){
+  try{const st=await get("/api/status");renderStatus(st)}catch(e){toast("לא ניתן לקבל סטטוס","err")}
+  try{const h=await get("/api/history",{n:600});S.hist=h.h||[]}catch(e){}
+  wsConnect();
+  syncFileDrives();const p=location.hash.slice(1);go(titles[p]?p:"dash");
+  setInterval(async()=>{try{renderStatus(await get("/api/status"))}catch(e){}},15000);
+})();
+</script>
+</body>
+</html>
