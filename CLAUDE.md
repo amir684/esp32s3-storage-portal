@@ -51,6 +51,7 @@ drive management, a dashboard, a data logger, and a WS2812 LED that reacts to th
 | `src/emmc.*` | eMMC 1-bit SDMMC: probe, mount at `/emmc`, EXT_CSD, format, frequency/pins |
 | `src/pc_link.*` | USB port mode (host / eMMC + internal flash as two USB drives for the PC) |
 | `src/flash_disk.*` | Internal flash: FAT on wear levelling, LittleFS migration, raw sectors for PC mode |
+| `src/power_guard.*` | Orderly-shutdown flag in NVS: detects power loss / crash at the next boot |
 | `src/webdav.*` | WebDAV network drive server on port 8080 |
 | `src/file_ops.*` | Fast listing via FatFs `f_readdir`, analysis and search in a background task |
 | `src/status_led.*` | LED state machine, ~100FPS, effects |
@@ -217,6 +218,44 @@ drive management, a dashboard, a data logger, and a WS2812 LED that reacts to th
    - The log can be read from the PC: `http://<ip>/api/file?drv=flash&path=/system/events.log` (mDNS did not resolve
      from this PC at the time; the IP 192.168.1.202 worked).
 
+16. **v2.3.0: logger space management** (2026-12-13). Found the eMMC 100% full after 5 days of 10ms direct logging
+   (~830MB/day, 5 continuous daily files = the 5-day run itself was stable), logger failing 2×/s and flooding the event log.
+   Note: the board was still on 2.2.0 - 2.2.1 had been built but never uploaded (check `fw` in /api/status after a build!).
+   - Config `minFreePct` (NVS `logger/minfree`, default 10%) and `keepDays` (`keepdays`, 0 = forever). Before a flush,
+     `ensureSpace()` deletes the oldest `/logs/log_YYYY-MM-DD.csv` only (never the newest, never other files), each deletion
+     logged (WARN). Space checked every 2s; after a deletion no new deletion for 15s (free-space cache lags ~5s).
+   - Drive still full after cleanup → `s_full[drv]`, `target()` skips it → next drive in the order (one event, rechecked
+     every 30s). All full → rows wait in RAM (`err` "all target drives are full").
+   - Write failure backoff 1s→60s; one ERR event on the first failure + a reminder every 10 min; ENOSPC detected.
+   - API: `POST /api/logger` gains `minfree,keepdays`; `POST /api/logger/cleanup` (runs in the logger task). Status gains
+     `fails,minfree,keepdays,full[],cleanFiles,cleanBytes,cleanLast,cleanTs,cleaning`. Hourly line shows target free % + deletions.
+   - **Bug fixed (since v1.2)**: ESPAsyncWebServer matches "/api/x" also for "/api/x/..." and the first registered handler wins →
+     `/api/logger/flush|clear` and `/api/wifi/forget` never reached their handlers (they re-saved the logger config / did nothing).
+     Sub-routes are now registered before the parent. Keep this order for any new sub-route.
+   - TZ set at the start of setup() so persistent-log lines before NTP use local time (RTC survives a software reset).
+   - Tested on hardware ✓: on logger start it deleted log_2026-12-08 (344MB, 0.4s) + 12-09 (784MB, 1.0s) → 1.1GB free, 0 dropped.
+   - Logger settings page: **no Save button** (user request) - every change auto-saves (buttons/presets/order 0.3s,
+     typing after a 1.2s pause or Enter/blur), "✓ נשמר" indicator. `lgMarkDirty(delay)` → `lgAutoSave()`.
+
+17. **v2.3.0: power-loss handling, level 1 = software only** (user chose level 1 of 3; level 2 = 5V divider on a free GPIO
+   (e.g. GPIO7) + 0.47–1F supercap → on power fail: WiFi off, flush RAM, close files; level 3 = LiPo UPS - not built):
+   - `src/power_guard.*`: NVS `sys/clean` (1 = orderly, 0 = running, missing = first boot). Set to 0 at boot, to 1 by
+     `PowerGuard::markClean()` in the single restart path (web_portal loop: OTA / reboot / usbmode / wifi). Missing → ERR event
+     "Previous run ended WITHOUT orderly shutdown: power loss/brownout/crash/watchdog". Status: `device.lastEnd`, `device.unclean`.
+   - Logger `checkNewestFile()`: once per drive per boot (logger task, before any write) - the newest daily file is truncated
+     back to its last complete row (fallback: append '\n'); after an unclean boot logs "last row saved before the power loss: <ts>".
+   - `drivesToJson` adds `fats` (FAT copies) + `fatType`. Board: eMMC FAT32 ×2, flash FAT12 ×2. USB format patched to 2 FATs
+     (`msc_host_vfs.c`). Portal: System "סיום ההפעלה הקודמת", file manager shows FAT copies, logger estimate shows data at risk.
+   - Data at risk in a power cut = what is still in RAM (≈ flush interval). eMMC has no volatile cache enabled by IDF.
+   - v2.3.0 was written on another PC from the v2.2.1 backup (branch without items 13-15); merged in v2.4.0 (item 18).
+
+18. **v2.4.0: merge** (2026-12-16) of the two branches that both started from v2.2.1: v2.3.0 (items 16-17, from
+   `D:\Backups\esp32S3_USB_2026-12-13_v2.3.0-pcflash`) + this repo (Super Mini env, advanced eMMC data, WiFi fix).
+   No common base was available (D: was unplugged) - v2.3.0 files taken whole where only it changed them, our parts
+   re-applied by hand: `LOG_MAX_BUF_KB` clamp in `data_logger.cpp`, `/api/emmc/extcsd` (registered before `/api/emmc`),
+   EXT_CSD card in `index.html` (JS checked in headless Edge: no errors), `EVENT_LOG_FILE_MAX` + one TZ block in `main.cpp`.
+   **Not built yet and not tested on hardware.** Repo made public (All Rights Reserved licence, user's choice).
+
 ## eMMC hardware insights (from tests with the user)
 - v2.1.0 tested on hardware ✓: PC mode (eMMC as a USB drive in Windows) works very well; the user's reaction: "מדהים".
   The user first didn't find the page - the board serves the new page; a browser cache can hide it (Ctrl+F5 / `#pc`).
@@ -233,16 +272,18 @@ drive management, a dashboard, a data logger, and a WS2812 LED that reacts to th
 - Debug lesson: 10s timeouts + DAT0 held low = chip unpowered (VDDi measured 0.2V). VCCQ is mandatory; VDDi gets only a cap.
 
 ## Backups
-- **GitHub (private): `amir684/esp32s3-storage-portal`**, created 2026-12-11 with v2.2.2. README.md is in English
+- **GitHub (public since v2.4.0, All Rights Reserved): `amir684/esp32s3-storage-portal`**, created 2026-12-11 with v2.2.2.
+  Commits use `amir684@users.noreply.github.com` (local git config) - history was rewritten so the private email is not public. README.md is in English
   (user's choice) and was rewritten for the three drives and three envs. Build artifacts are in `.gitignore`
   (`managed_components/`, `.dummy/`, `sdkconfig.*`, `include/web_index_gz.h`).
 - The project is backed up to an external drive (D:, earlier also E:) as a full copy without `.pio` (rebuilt by `pio run`).
   To continue on another PC: copy the folder, open it in VS Code with PlatformIO; CLAUDE.md carries the history.
 - `D:\Backups\esp32S3_USB_2026-12-08` = v2.1 (before the flash-FAT work).
   `D:\Backups\esp32S3_USB_2026-12-08_v2.2.1-pcflash` = v2.2.1, two envs, + `firmware/firmware-v2.2.1-pcflash.bin`.
+  `D:\Backups\esp32S3_USB_2026-12-13_v2.3.0-pcflash` = v2.3.0 (other PC), also copied to `Projects\esp32S3_USB_2026-12-13_v2.3.0-pcflash`.
 
 ## Current state
-Everything works on hardware up to v1.1.0; eMMC tested on hardware with the (deleted) test env. v2.0.0 (unified USB+eMMC+flash) tested on hardware ✓. v2.1.0 (USB PC mode + WebDAV) tested on hardware ✓. v2.2.0 pcflash build (flash as FAT + 2-LUN PC mode) tested on hardware ✓ ("מעולה עובד"). The board currently runs the pcflash build (flash is FAT). `FW_VERSION` in `config.h`.
+Everything works on hardware up to v1.1.0; eMMC tested on hardware with the (deleted) test env. v2.0.0 (unified USB+eMMC+flash) tested on hardware ✓. v2.1.0 (USB PC mode + WebDAV) tested on hardware ✓. v2.2.0 pcflash build (flash as FAT + 2-LUN PC mode) tested on hardware ✓ ("מעולה עובד"). The N16R8 board ran v2.3.0 pcflash (OTA 2026-12-13); the Super Mini runs v2.2.3. v2.4.0 (merge) is not built yet. `FW_VERSION` in `config.h`.
 
 ## Open ideas (not implemented)
 - Drive power control (VBUS) through a MOSFET/load switch on a free GPIO (e.g. GPIO4): a "power cycle the drive" button in the portal,

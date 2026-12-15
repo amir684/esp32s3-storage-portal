@@ -1,5 +1,10 @@
 # ESP32-S3 Storage Portal 💾
 
+![ESP32-S3](https://img.shields.io/badge/ESP32--S3-Arduino%203.1.3%20%2F%20IDF%205.3-E7352C)
+![PlatformIO](https://img.shields.io/badge/PlatformIO-pioarduino-F5822A)
+![Firmware](https://img.shields.io/badge/firmware-v2.4.0-2ea44f)
+![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-lightgrey)
+
 A web portal that turns an ESP32-S3 into a small storage station. It manages three drives from one
 browser page: a **USB flash drive** (USB Host), a bare **eMMC chip** (BGA-153, 1-bit SDMMC) and the
 board's **internal flash**. It also logs data to them, exposes them to a PC, and drives an RGB LED
@@ -8,7 +13,7 @@ that shows what the storage is doing.
 The portal UI is in Hebrew (RTL). It is embedded in the firmware, has no external dependencies and
 works in access-point mode with no internet.
 
-**Firmware version:** 2.2.2 · **Framework:** Arduino-ESP32 3.1.3 (ESP-IDF 5.3) on PlatformIO / pioarduino
+**Firmware version:** 2.4.0 · **Framework:** Arduino-ESP32 3.1.3 (ESP-IDF 5.3) on PlatformIO / pioarduino
 
 ---
 
@@ -29,6 +34,7 @@ works in access-point mode with no internet.
 - [Limitations](#limitations)
 - [Troubleshooting](#troubleshooting)
 - [Credits](#credits)
+- [License](#license)
 
 ---
 
@@ -41,9 +47,10 @@ works in access-point mode with no internet.
 | **Dashboard** | Live status of all drives, throughput charts, temperature, RAM, RSSI, a live mirror of the LED, recent events. |
 | **eMMC tools** | Chip identification (CID), health and wear from EXT_CSD, advanced EXT_CSD fields, full EXT_CSD dump, clock and pin selection from the portal, FAT32 format, sector-level error counters. |
 | **Benchmark and health** | Write/read speed test with data verification on one drive or all of them, with a history kept in the browser. |
-| **Data logger** | CSV logging from 10 ms to 1 hour per row, with a RAM buffer to reduce flash wear and automatic fallback between drives. |
+| **Data logger** | CSV logging from 10 ms to 1 hour per row, with a RAM buffer to reduce flash wear, automatic fallback between drives, and automatic deletion of the oldest daily files when a drive runs low on space. |
 | **PC access** | The USB port can switch to device mode and show the eMMC (and, in one build, the internal flash) as USB drives in Windows. A WebDAV server gives network-drive access to all three drives. |
 | **Stability logging** | Events are also written to a persistent log on the internal flash, with the reset reason on every boot and an hourly summary. |
+| **Power-loss handling** | Detects at boot whether the previous run ended without an orderly shutdown (power cut, brownout, crash), repairs a half-written last CSV row, and formats drives with two FAT copies. |
 | **Networking** | WiFi station with fallback to an access point and captive portal, mDNS (`esp-usb.local`), NTP (Israel time zone), OTA firmware update from the browser. |
 
 ---
@@ -255,6 +262,13 @@ Windows limits WebDAV downloads to 50 MB unless `FileSizeLimitInBytes` is raised
   the next mounted drive. With no drive mounted, rows wait in RAM.
 - One CSV file per day in `/logs`. New columns are appended at the end, so old files stay
   compatible.
+- **Space management:** before each write the logger keeps a minimum free space on the target drive
+  (default 10 %) and can keep only the last *N* days. It deletes only its own daily files, oldest
+  first, never the newest one, and logs every deletion. A drive that is still full is skipped and
+  the next drive in the list is used; if all are full, rows wait in RAM.
+- **Power loss:** at boot the newest daily file is trimmed back to its last complete row. Data at
+  risk in a power cut is what is still in the RAM buffer, so a shorter write interval means less
+  loss. Settings are saved automatically as you change them.
 
 ---
 
@@ -293,11 +307,12 @@ WebSocket at `/ws` once a second. The main routes (the full list is in
 | `POST /api/rescan` | Rescan the USB host port |
 | `POST /api/emmc` | `c=probe\|mount\|unmount\|enable\|freq\|pins\|format` (`confirm=FORMAT`) |
 | `GET /api/emmc/extcsd` | Hex dump of the EXT_CSD register |
-| `POST /api/logger` | Logger settings: `en`, `intms`, `flush`, `flushkb`, `maxkb`, `order` |
-| `POST /api/logger/flush` · `/clear` | Write the RAM buffer now, or clear it |
+| `POST /api/logger` | Logger settings: `en`, `intms`, `flush`, `flushkb`, `maxkb`, `order`, `minfree`, `keepdays` |
+| `POST /api/logger/flush` · `/clear` · `/cleanup` | Write the RAM buffer now, clear it, or run space management now |
 | `GET /api/logger/buffer?n=` | Tail of the RAM buffer |
 | `POST /api/usbmode` | `m=pc\|host`, saves and reboots |
 | `POST /api/dav` | `en=` WebDAV on or off |
+| `POST /api/wifi` · `/api/wifi/forget` | Save WiFi credentials, or forget them (both reboot) |
 
 ---
 
@@ -318,6 +333,7 @@ src/status_led.*       LED state machine and effects
 src/web_portal.*       REST API, WebSocket, upload/download, OTA, captive portal
 src/net.*              WiFi STA/AP, mDNS, NTP
 src/event_log.*        event ring buffer and persistent log
+src/power_guard.*      orderly-shutdown flag: detects power loss or a crash at the next boot
 web/index.html         the portal (single page, embedded at build time)
 lib/usb_host_msc/      Espressif USB Host MSC driver v1.1.3, patched
 scripts/               build scripts (web embedding, TinyUSB paths)
@@ -337,7 +353,7 @@ CLAUDE.md              full development history and design decisions
 ### Changes to the Espressif MSC driver
 
 - A weak hook, `usb_msc_activity_hook`, on every sector transfer (LED and throughput).
-- `format_device`, `get_label`, `set_label`, `get_fs_type` and `get_drive` helpers.
+- `format_device` (with two FAT copies), `get_label`, `set_label`, `get_fs_type` and `get_drive` helpers.
 - `msc_host_scan_connected()`: reports a drive that was already plugged in at boot.
 - Device teardown retries the release and always finishes, so the port accepts a new drive after an
   unclean disconnect.
@@ -382,3 +398,16 @@ CLAUDE.md              full development history and design decisions
   [AsyncTCP](https://github.com/ESP32Async/AsyncTCP) 3.3.8.
 - [ArduinoJson](https://arduinojson.org) 7.3.1.
 - [pioarduino](https://github.com/pioarduino/platform-espressif32) platform 53.03.13.
+
+---
+
+## License
+
+Copyright © 2026 amir684. **All rights reserved.**
+
+The source code is published for viewing only. You may not copy, modify, distribute, or use it,
+in whole or in part, in any project, commercial or not, without prior written permission from the
+author. See [LICENSE](LICENSE).
+
+Exception: the third-party code in [lib/usb_host_msc/](lib/usb_host_msc/) remains under its own
+Apache-2.0 licence ([LICENCE](lib/usb_host_msc/LICENCE)).

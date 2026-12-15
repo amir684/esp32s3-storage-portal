@@ -37,6 +37,10 @@ struct Config {
   uint32_t flushKB;   // also write when the buffer reaches this size (0 = off)
   uint32_t maxKB;     // RAM buffer capacity
   uint8_t order[3];   // target drives by priority (Storage::Id, 0xFF = none)
+  // space management on the target drive (only daily files /logs/log_YYYY-MM-DD.csv are ever deleted,
+  // oldest first, never the newest one):
+  uint8_t minFreePct;  // keep at least this % of the drive free (0 = never delete for space)
+  uint16_t keepDays;   // delete daily files older than this (0 = keep forever)
 };
 
 void begin();
@@ -51,6 +55,7 @@ bool enabled();
 
 bool flushNow(bool wait, uint32_t timeoutMs = 15000);  // RAM -> drive now
 uint8_t target();                                        // drive the next flush goes to (Storage::NONE if none)
+void cleanupNow();                                       // run space management on the target(s) now (async)
 void clearBuffer();                                      // discard rows in RAM
 String bufferTail(uint32_t rows);                        // last rows from RAM (counts as a RAM read)
 void statusToJson(JsonObject o);                         // config + buffer statistics

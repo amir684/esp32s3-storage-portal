@@ -38,7 +38,8 @@ static esp_err_t msc_format_storage(size_t block_size, size_t allocation_size, c
 #if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 0, 0)
     FRESULT err = f_mkfs(drv, FM_ANY | FM_SFD, cluster_size, workbuf, workbuf_size);
 #else
-    const MKFS_PARM opt = {(BYTE)(FM_ANY | FM_SFD), 0, 0, 0, cluster_size};
+    // 2 FAT copies (patched, was 0 = 1 copy): a FAT sector damaged by a power loss can still be repaired
+    const MKFS_PARM opt = {(BYTE)(FM_ANY | FM_SFD), 2, 0, 0, cluster_size};
     FRESULT err = f_mkfs(drv, &opt, workbuf, workbuf_size);
 #endif
 

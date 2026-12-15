@@ -9,6 +9,7 @@
 #include "emmc.h"
 #include "pc_link.h"
 #include "webdav.h"
+#include "power_guard.h"
 #include "web_index_gz.h"
 
 #include <AsyncTCP.h>
@@ -200,6 +201,8 @@ static void statusJson(JsonDocument &d) {
   dev["built"] = __DATE__ " " __TIME__;
   dev["uptime"] = millis() / 1000;
   dev["reset"] = resetReason();
+  dev["lastEnd"] = PowerGuard::lastEnd();  // how the previous run ended (clean / power loss / crash ...)
+  dev["unclean"] = PowerGuard::uncleanBoot();
   dev["temp"] = temperatureRead();
   dev["mac"] = WiFi.macAddress();
   dev["host"] = HOSTNAME;
@@ -460,6 +463,7 @@ static void routes() {
 
   // ---- eMMC ----
   // full EXT_CSD register as a hex dump (the copy from the last probe - nothing is sent to the chip)
+  // (registered before "/api/emmc": sub-routes must come before their parent route, see /api/logger)
   s_server.on("/api/emmc/extcsd", HTTP_GET, [](AsyncWebServerRequest *r) {
     uint8_t x[512];
     if (!Emmc::extCsd(x)) return fail(r, "no EXT_CSD - the chip was not detected", 503);
@@ -600,6 +604,32 @@ static void routes() {
   });
 
   // ---- logger ----
+  // NOTE: ESPAsyncWebServer lets "/api/x" also match "/api/x/..." and the first registered handler
+  //       wins, so sub-routes must be registered BEFORE their parent route.
+  s_server.on("/api/logger/cleanup", HTTP_POST, [](AsyncWebServerRequest *r) {
+    DataLogger::cleanupNow();  // runs in the logger task (deleting big files takes seconds)
+    JsonDocument d;
+    DataLogger::statusToJson(d.to<JsonObject>());
+    sendJson(r, d);
+  });
+  s_server.on("/api/logger/flush", HTTP_POST, [](AsyncWebServerRequest *r) {
+    if (DataLogger::target() == Storage::NONE) return fail(r, "no drive - data stays in RAM", 503);
+    bool done = DataLogger::flushNow(true, 15000);
+    JsonDocument d;
+    DataLogger::statusToJson(d.to<JsonObject>());
+    d["done"] = done;
+    sendJson(r, d);
+  });
+  s_server.on("/api/logger/clear", HTTP_POST, [](AsyncWebServerRequest *r) {
+    DataLogger::clearBuffer();
+    ok(r);
+  });
+  s_server.on("/api/logger/buffer", HTTP_GET, [](AsyncWebServerRequest *r) {
+    uint32_t n = constrain(param(r, "n", "50").toInt(), 1, 2000);
+    AsyncWebServerResponse *res = r->beginResponse(200, "text/csv", DataLogger::bufferTail(n));
+    res->addHeader("Cache-Control", "no-store");
+    r->send(res);
+  });
   s_server.on("/api/logger", HTTP_POST, [](AsyncWebServerRequest *r) {
     DataLogger::Config c = DataLogger::config();
     String v;
@@ -608,6 +638,8 @@ static void routes() {
     if ((v = param(r, "flush")).length()) c.flushSec = v.toInt();
     if ((v = param(r, "flushkb")).length()) c.flushKB = v.toInt();
     if ((v = param(r, "maxkb")).length()) c.maxKB = v.toInt();
+    if ((v = param(r, "minfree")).length()) c.minFreePct = constrain(v.toInt(), 0, 50);
+    if ((v = param(r, "keepdays")).length()) c.keepDays = constrain(v.toInt(), 0, 3650);
     if ((v = param(r, "order")).length()) {  // "emmc,usb,flash"
       uint8_t n = 0;
       int st = 0;
@@ -630,24 +662,6 @@ static void routes() {
     JsonDocument d;
     DataLogger::statusToJson(d.to<JsonObject>());
     sendJson(r, d);
-  });
-  s_server.on("/api/logger/flush", HTTP_POST, [](AsyncWebServerRequest *r) {
-    if (DataLogger::target() == Storage::NONE) return fail(r, "no drive - data stays in RAM", 503);
-    bool done = DataLogger::flushNow(true, 15000);
-    JsonDocument d;
-    DataLogger::statusToJson(d.to<JsonObject>());
-    d["done"] = done;
-    sendJson(r, d);
-  });
-  s_server.on("/api/logger/clear", HTTP_POST, [](AsyncWebServerRequest *r) {
-    DataLogger::clearBuffer();
-    ok(r);
-  });
-  s_server.on("/api/logger/buffer", HTTP_GET, [](AsyncWebServerRequest *r) {
-    uint32_t n = constrain(param(r, "n", "50").toInt(), 1, 2000);
-    AsyncWebServerResponse *res = r->beginResponse(200, "text/csv", DataLogger::bufferTail(n));
-    res->addHeader("Cache-Control", "no-store");
-    r->send(res);
   });
 
   // ---- WiFi ----
@@ -673,17 +687,17 @@ static void routes() {
     }
     sendJson(r, d);
   });
-  s_server.on("/api/wifi", HTTP_POST, [](AsyncWebServerRequest *r) {
+  s_server.on("/api/wifi/forget", HTTP_POST, [](AsyncWebServerRequest *r) {
+    Net::forgetCredentials();
+    ok(r, "forgotten - rebooting");
+    s_rebootMs = millis();
+    s_rebootAt = true;
+  });
+  s_server.on("/api/wifi", HTTP_POST, [](AsyncWebServerRequest *r) {
     String ssid = param(r, "ssid");
     if (!ssid.length()) return fail(r, "ssid required");
     Net::saveCredentials(ssid, param(r, "pass"));
     ok(r, "saved - rebooting");
-    s_rebootMs = millis();
-    s_rebootAt = true;
-  });
-  s_server.on("/api/wifi/forget", HTTP_POST, [](AsyncWebServerRequest *r) {
-    Net::forgetCredentials();
-    ok(r, "forgotten - rebooting");
     s_rebootMs = millis();
     s_rebootAt = true;
   });
@@ -795,6 +809,7 @@ void loop() {
     // don't lose the logger rows still waiting in RAM
     if (DataLogger::target() != Storage::NONE) DataLogger::flushNow(true, 10000);
     Storage::saveCounters();
+    PowerGuard::markClean();  // orderly restart - not a power loss
     delay(100);
     ESP.restart();
   }

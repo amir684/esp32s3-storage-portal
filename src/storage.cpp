@@ -8,6 +8,7 @@
 #include "pc_link.h"
 
 #include <vfs_api.h>
+#include "ff.h"
 #include <Preferences.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -379,6 +380,27 @@ void speedToJson(JsonObject o) {
   }
 }
 
+// number of FAT copies (2 = a damaged FAT sector can still be recovered by chkdsk) and FAT type,
+// read once per mount from the FatFs volume object
+static uint8_t s_fats[COUNT] = {0}, s_fatType[COUNT] = {0};
+static uint32_t s_fatChk[COUNT] = {0};
+static void fatInfo(uint8_t id) {
+  if (!mounted(id) || !isFat(id)) {
+    s_fats[id] = s_fatType[id] = 0;
+    return;
+  }
+  if (s_fats[id] && millis() - s_fatChk[id] < 10000) return;  // re-read every 10 s (a format may change it)
+  s_fatChk[id] = millis();
+  const char *drv = fatDrive(id);
+  if (!drv || !drv[0]) return;
+  DWORD fre;
+  FATFS *fs = nullptr;
+  if (f_getfree(drv, &fre, &fs) == FR_OK && fs) {
+    s_fats[id] = fs->n_fats;
+    s_fatType[id] = fs->fs_type;  // FS_FAT12/16/32
+  }
+}
+
 // ---------------------------------------------------------------- summary
 void drivesToJson(JsonArray a) {
   for (uint8_t i = 0; i < COUNT; i++) {
@@ -386,6 +408,11 @@ void drivesToJson(JsonArray a) {
     o["id"] = key(i);
     o["mounted"] = mounted(i);
     o["fs"] = isFat(i) ? "FAT" : "LittleFS";
+    fatInfo(i);
+    if (s_fats[i]) {
+      o["fats"] = s_fats[i];
+      o["fatType"] = s_fatType[i] == FS_FAT32 ? "FAT32" : s_fatType[i] == FS_FAT16 ? "FAT16" : "FAT12";
+    }
     o["mp"] = mountPoint(i);
     uint64_t t, f;
     space(i, t, f);

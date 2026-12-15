@@ -19,6 +19,7 @@
 #include "web_portal.h"
 #include "pc_link.h"
 #include "webdav.h"
+#include "power_guard.h"
 
 static const char *resetReason() {
   switch (esp_reset_reason()) {
@@ -51,11 +52,17 @@ static void hourlyReport() {
   JsonDocument d;
   DataLogger::statusToJson(d.to<JsonObject>());
   uint32_t rows = d["rows"] | 0u, dropped = d["dropped"] | 0u;
-  bool problem = er != lastErrR || ew != lastErrW || dropped != lastDropped || d["err"].is<const char *>();
+  bool problem = er != lastErrR || ew != lastErrW || dropped != lastDropped || d["err"].is<const char *>() ||
+                 d["full"].size() > 0;
+  uint8_t drv;
+  float freePct = -1;
+  if (Storage::parse(d["lastDrv"] | "", drv) && Storage::mounted(drv)) freePct = 100.0f - Storage::usedPct(drv);
   EventLog::add(problem ? 2 : 1,
-                "Hourly: up %luh, logger +%lu rows -> %s, dropped %lu, eMMC errors R%lu W%lu, heap %uKB, %.1fC%s%s",
+                "Hourly: up %luh, logger +%lu rows -> %s (%.0f%% free, %lu old logs deleted), dropped %lu, eMMC errors "
+                "R%lu W%lu, heap %uKB, %.1fC%s%s",
                 (unsigned long)(millis() / 3600000UL), (unsigned long)(rows - lastRows),
-                (const char *)(d["lastDrv"] | "-"), (unsigned long)dropped, (unsigned long)er, (unsigned long)ew,
+                (const char *)(d["lastDrv"] | "-"), freePct, (unsigned long)(d["cleanFiles"] | 0u),
+                (unsigned long)dropped, (unsigned long)er, (unsigned long)ew,
                 (unsigned)(ESP.getFreeHeap() / 1024), temperatureRead(), problem ? " - CHECK" : " - all OK",
                 d["err"].is<const char *>() ? (const char *)d["err"] : "");
   lastErrR = er;
@@ -91,6 +98,7 @@ void setup() {
   // keep ok/warn/error events on the internal flash too (survive resets) - see bootReport()
   EventLog::persistTo(FLASH_MOUNT_POINT "/system/events.log", EVENT_LOG_FILE_MAX);
   bootReport();
+  PowerGuard::begin();   // did the previous run end in an orderly way?
   UsbDrive::begin(!PcLink::usbPcMode());  // USB host + MSC driver (runs in its own tasks)
   Emmc::begin();         // eMMC worker: probe + mount (or raw open in PC mode)
   PcLink::begin();       // PC mode: USB mass storage once the eMMC answers

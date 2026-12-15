@@ -479,6 +479,8 @@ textarea.editor{width:100%;height:60vh;direction:ltr;text-align:left;font-family
             <div class="frow"><label>📦 או כשהבאפר מגיע ל</label><input class="input ltr lgIn" type="number" id="lgFkb" min="0" style="width:76px"><span class="muted">KB <span class="dim">(0 = כבוי)</span></span></div>
             <div class="frow"><label>🧠 גודל באפר RAM</label><input class="input ltr lgIn" type="number" id="lgMax" min="8" max="4096" style="width:76px"><span class="muted">KB</span></div>
           </div>
+          <div class="frow" title="כשהמקום הפנוי יורד מתחת לאחוז הזה – נמחקים קבצי הלוג היומיים הישנים ביותר (רק log_YYYY-MM-DD.csv, אף פעם לא של היום)"><label>🧹 השאר פנוי בכונן</label><input class="input ltr lgIn" type="number" id="lgMinFree" min="0" max="50" style="width:76px"><span class="muted">% <span class="dim">(0 = לא למחוק)</span></span></div>
+          <div class="frow" title="קבצי לוג יומיים ישנים יותר נמחקים אוטומטית"><label>🗓️ שמור לוגים</label><input class="input ltr lgIn" type="number" id="lgKeep" min="0" max="3650" style="width:76px"><span class="muted">ימים <span class="dim">(0 = לתמיד)</span></span></div>
           <div class="chips" style="margin:10px 0" id="lgPresets">
             <span class="chip" data-p="10,30,0,2048" title="100 שורות בשנייה, כתיבה כל 30 שניות">🚀 טורבו 10ms</span>
             <span class="chip" data-p="100,60,0,1024" title="10 שורות בשנייה, כתיבה כל דקה">⚡ מהיר 100ms</span>
@@ -488,7 +490,7 @@ textarea.editor{width:100%;height:60vh;direction:ltr;text-align:left;font-family
             <span class="chip" data-p="10000,3600,0,1024">🔋 כל שעה</span>
             <span class="chip" data-p="60000,21600,0,1024">🗓️ כל 6 שעות</span>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" id="lgSave">💾 שמור הגדרות</button><button class="btn sm hide" id="lgCancel">↺ בטל שינויים</button><span id="lgDirty" style="font-size:12px;color:var(--warn)"></span></div>
+          <div style="min-height:18px;font-size:12px" class="dim">כל שינוי נשמר אוטומטית <span id="lgDirty" style="font-weight:600"></span></div>
           <div class="dim" id="lgEst" style="font-size:12px;margin-top:12px;line-height:1.7"></div>
         </div>
         <div class="card span2">
@@ -510,10 +512,12 @@ textarea.editor{width:100%;height:60vh;direction:ltr;text-align:left;font-family
             <div>שורות בכונן (מאז אתחול)</div><div id="lgRows">0</div>
             <div>לפי כונן</div><div id="lgDrvRows">-</div>
             <div>שורות נזרקו (באפר מלא)</div><div id="lgDrop">0</div>
+            <div>🧹 ניהול מקום</div><div id="lgClean">-</div>
           </div>
           <div id="lgWarn" class="hide" style="margin-top:10px;padding:8px 12px;border-radius:10px;background:rgba(255,176,32,.12);color:var(--warn);font-size:12.5px"></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
             <button class="btn pri" id="lgFlushNow">💾 כתוב עכשיו לכונן</button>
+            <button class="btn" id="lgCleanNow" title="מוחק קבצי לוג יומיים ישנים לפי הגדרות ניהול המקום">🧹 נקה לוגים ישנים</button>
             <button class="btn" id="lgPeek">👁️ הצג תוכן הבאפר</button>
             <button class="btn dan" id="lgClear">🗑️ נקה באפר</button>
           </div>
@@ -952,7 +956,7 @@ function renderStatus(st){
   $("#topWifi").textContent=w.ap?`AP ${w.ssid}`:`${w.ssid} ${w.rssi}dBm`;$("#kWifi").textContent=w.ap?"מצב AP – "+w.ip:w.ssid+" · "+w.ip;
   $("#kUp").textContent=fmtDur(d.uptime);
   renderLogger(st.logger);
-  $("#sysKv").innerHTML=[["שבב",`${d.chip} rev${d.rev} · ${d.cores} ליבות · ${d.mhz}MHz`],["Flash",fmtB(d.flash)],["PSRAM",fmtB(d.psram)+" (פנוי "+fmtB(d.psramFree)+")"],["Heap",fmtB(d.heapFree)+" / "+fmtB(d.heapTotal)+" (מינ׳ "+fmtB(d.heapMin)+")"],["קושחה",d.sketch?fmtB(d.sketch)+" (מקום OTA "+fmtB(d.sketchFree)+")":"-"],["גרסה",`fw ${d.fw} · Arduino ${d.arduino}`],["ESP-IDF",d.idf],["נבנה",d.built],["סיבת אתחול",d.reset],["טמפ׳",d.temp.toFixed(1)+"°C"],["MAC",d.mac],["Hostname",d.host+".local"]].map(([k,v])=>`<div>${k}</div><div class="ltr">${esc(v)}</div>`).join("");
+  $("#sysKv").innerHTML=[["שבב",`${d.chip} rev${d.rev} · ${d.cores} ליבות · ${d.mhz}MHz`],["Flash",fmtB(d.flash)],["PSRAM",fmtB(d.psram)+" (פנוי "+fmtB(d.psramFree)+")"],["Heap",fmtB(d.heapFree)+" / "+fmtB(d.heapTotal)+" (מינ׳ "+fmtB(d.heapMin)+")"],["קושחה",d.sketch?fmtB(d.sketch)+" (מקום OTA "+fmtB(d.sketchFree)+")":"-"],["גרסה",`fw ${d.fw} · Arduino ${d.arduino}`],["ESP-IDF",d.idf],["נבנה",d.built],["סיבת אתחול",d.reset],["סיום ההפעלה הקודמת",({"clean":"✓ כיבוי מסודר","power loss":"⚡ ניתוק חשמל","unknown":"—"})[d.lastEnd]||("⚠️ "+(d.lastEnd||"—"))],["טמפ׳",d.temp.toFixed(1)+"°C"],["MAC",d.mac],["Hostname",d.host+".local"]].map(([k,v])=>`<div>${k}</div><div class="ltr">${esc(v)}</div>`).join("");
   $("#wifiKv").innerHTML=[["מצב",w.ap?"נקודת גישה (AP)":"מחובר לרשת"],["SSID",w.ssid],["IP",w.ip],["RSSI",w.rssi+" dBm"],["ערוץ",w.ch],["רשת שמורה",w.saved||"-"],["שעון NTP",w.time?"מסונכרן ✓":"לא"],["דפדפנים מחוברים",w.clients]].map(([k,v])=>`<div>${k}</div><div class="ltr">${esc(v)}</div>`).join("");
   checkEv(st.evc);
 }
@@ -984,7 +988,7 @@ const join=(d,n)=>(d==="/"?"":d)+"/"+n;
 const furl=(p,dl,drv)=>`/api/file?drv=${drv||S.drv}&path=${encodeURIComponent(p)}${dl?"&dl=1":""}&_=${Date.now()}`;
 function setDrive(k){if(!DRV[k]||k===S.drv)return;S.drv=k;S.path="/";S.items=[];S.sel.clear();try{localStorage.drv=k}catch(e){}syncFileDrives();if(S.page==="files")loadDir("/")}
 function syncFileDrives(){$$("#fDrives button").forEach(b=>{b.classList.toggle("on",b.dataset.v===S.drv);b.style.opacity=drvUp(b.dataset.v)?1:.5});
-  const d=drvOf(S.drv),up=!!d?.mounted;$("#fDrvInfo").textContent=up?`${fmtB(d.free)} פנוי מתוך ${fmtB(d.total)} · ${d.fs}`:"";
+  const d=drvOf(S.drv),up=!!d?.mounted;$("#fDrvInfo").textContent=up?`${fmtB(d.free)} פנוי מתוך ${fmtB(d.total)} · ${d.fatType||d.fs}`+(d.fats?` · ${d.fats===2?"2 עותקי FAT ✓":"עותק FAT אחד"}`:""):"";
   $("#fEmpty").classList.toggle("hide",up||!d);$("#fTbl").classList.toggle("hide",!up&&!!d);$("#fEmptyTxt").textContent=d?drvHint(d):"";
   ["#fUpload","#fMkdir","#fNew"].forEach(x=>$(x).disabled=!up)}
 $$("#fDrives button").forEach(b=>b.onclick=()=>setDrive(b.dataset.v));
@@ -1130,15 +1134,18 @@ function fmtSec(s){s=+s;if(s<60)return s+" שנ׳";if(s<3600)return s%60?fmtDur(
 S.lgDirect=false;S.lastFlush=60;
 const msUnitOf=ms=>ms>=60000&&ms%60000===0?60000:ms>=1000&&ms%1000===0?1000:1;
 const fmtMs=ms=>ms<1000?ms+" ms":fmtSec(ms/1000);
-function lgForm(){const d=S.lgDirect;return{order:S.lgOrd.filter(o=>o.en).map(o=>o.k).join(","),intms:Math.max(10,Math.round((+$("#lgInt").value||1)*(+$("#lgIntU").value))),flush:d?0:Math.max(1,Math.round((+$("#lgFlush").value||1)*(+$("#lgUnit").value))),flushkb:Math.max(0,+$("#lgFkb").value||0),maxkb:Math.max(8,+$("#lgMax").value||256)}}
+function lgForm(){const d=S.lgDirect;return{order:S.lgOrd.filter(o=>o.en).map(o=>o.k).join(","),intms:Math.max(10,Math.round((+$("#lgInt").value||1)*(+$("#lgIntU").value))),flush:d?0:Math.max(1,Math.round((+$("#lgFlush").value||1)*(+$("#lgUnit").value))),flushkb:Math.max(0,+$("#lgFkb").value||0),maxkb:Math.max(8,+$("#lgMax").value||256),minfree:Math.min(50,Math.max(0,Math.round(+$("#lgMinFree").value||0))),keepdays:Math.min(3650,Math.max(0,Math.round(+$("#lgKeep").value||0)))}}
 function syncDirect(){const d=S.lgDirect;$$("#lgMode button").forEach(b=>b.classList.toggle("on",(b.dataset.v==="direct")===d));$("#lgRamOpts").classList.toggle("off",d)}
-function lgFill(c){const iu=msUnitOf(c.intms||1000);$("#lgIntU").value=iu;$("#lgInt").value=(c.intms||1000)/iu;S.lgDirect=c.flush===0;const f=c.flush||S.lastFlush||60,u=unitOf(f);$("#lgUnit").value=u;$("#lgFlush").value=f/u;$("#lgFkb").value=c.flushkb;$("#lgMax").value=c.maxkb;if(c.order){S.lgOrd=[...c.order.map(k=>({k,en:true})),...DRVK.filter(k=>!c.order.includes(k)).map(k=>({k,en:false}))]}renderOrder();syncDirect();estimate()}
-function lgMarkDirty(t){S.lgDirty=true;$("#lgDirty").textContent=t||"● שינויים שלא נשמרו";$("#lgCancel").classList.remove("hide");syncDirect();estimate()}
-function lgReset(){S.lgDirty=false;$("#lgDirty").textContent="";$("#lgCancel").classList.add("hide");if(S.lg)lgFill(S.lg)}
+function lgFill(c){const iu=msUnitOf(c.intms||1000);$("#lgIntU").value=iu;$("#lgInt").value=(c.intms||1000)/iu;S.lgDirect=c.flush===0;const f=c.flush||S.lastFlush||60,u=unitOf(f);$("#lgUnit").value=u;$("#lgFlush").value=f/u;$("#lgFkb").value=c.flushkb;$("#lgMax").value=c.maxkb;if(c.minfree!==undefined)$("#lgMinFree").value=c.minfree;if(c.keepdays!==undefined)$("#lgKeep").value=c.keepdays;if(c.order){S.lgOrd=[...c.order.map(k=>({k,en:true})),...DRVK.filter(k=>!c.order.includes(k)).map(k=>({k,en:false}))]}renderOrder();syncDirect();estimate()}
+// every change saves itself: buttons/presets right away, typing after a short pause
+function lgMarkDirty(delay){S.lgDirty=true;const d=$("#lgDirty");d.style.color="var(--warn)";d.textContent="● שומר…";syncDirect();estimate();clearTimeout(S.lgTimer);S.lgTimer=setTimeout(lgAutoSave,delay??300)}
+function lgReset(){if(S.lgTimer)return lgAutoSave();if(S.lgSaving)return;S.lgDirty=false;$("#lgDirty").textContent="";if(S.lg)lgFill(S.lg)}
+function lgAutoSave(){clearTimeout(S.lgTimer);S.lgTimer=0;S.lgSaving=true;const d=$("#lgDirty");
+  api("/api/logger",lgForm()).then(lg=>{S.lg=lg;if(!S.lgTimer){S.lgDirty=false;renderLogger(lg);d.style.color="var(--ok)";d.textContent="✓ נשמר";setTimeout(()=>{if(!S.lgDirty&&d.textContent==="✓ נשמר")d.textContent=""},2500)}})
+  .catch(e=>{toast(e.message,"err");if(!S.lgTimer){S.lgDirty=false;d.textContent="";if(S.lg)lgFill(S.lg)}}).finally(()=>S.lgSaving=false)}
 function lgNowText(lg){if(!lg.en)return["off","⏸ הרישום כבוי"+(lg.ramRows?` · ${lg.ramRows} שורות עדיין ב-RAM`:"")];
   return["",`✅ <b>פעיל כעת:</b> שורה כל <b>${fmtMs(lg.intms)}</b>`+(lg.intms<1000?` (${Math.round(1000/lg.intms)} בשנייה)`:"")+` → `+(lg.flush?`נאגר ב-RAM ונכתב לכונן <b>כל ${fmtSec(lg.flush)}</b>`+(lg.flushkb?` או ב-${lg.flushkb}KB`:"")+` · באפר ${lg.maxkb}KB`:"<b>כתיבה ישירה לכונן</b>")+` → ${lg.target?`<b>${DRV[lg.target].i} ${DRV[lg.target].n}</b>`:'<b style="color:var(--warn)">אין כונן זמין</b>'}`]}
 $$("#lgMode button").forEach(b=>b.onclick=()=>{const d=b.dataset.v==="direct";if(d===S.lgDirect)return;S.lgDirect=d;lgMarkDirty()});
-$("#lgCancel").onclick=lgReset;
 function estimate(){const f=lgForm(),rowB=90,iv=f.intms/1000,perDay=86400/iv,perSec=1/iv,writes=f.flush?Math.min(perDay,86400/f.flush):perDay;
   const capRows=Math.floor(f.maxkb*1024/rowB),fill=capRows*iv,need=f.flush?f.flush/iv:1,rate=perSec*rowB;
   let t=(perSec>=1?`⚡ <b>${Math.round(perSec)} שורות בשנייה</b> (${fmtB(rate)}/s)<br>`:"")+
@@ -1150,8 +1157,11 @@ function estimate(){const f=lgForm(),rowB=90,iv=f.intms/1000,perDay=86400/iv,per
   if(rate>300*1024&&first==="usb")t+=`<br><span style="color:var(--err)">⛔ קצב גבוה מדי ליציאת ה-USB (~1MB/s בפועל) – eMMC מהיר פי 3–4</span>`;
   if(first==="flash"&&perDay*rowB>2e6)t+=`<br><span style="color:var(--warn)">🔲 הפלאש הפנימי קטן (9.9MB) ושוחק – עדיף eMMC או USB כיעד ראשון</span>`;
   if(perDay*rowB>1e9)t+=`<br><span style="color:var(--warn)">💽 מעל 1GB ביום – הכונן יתמלא מהר</span>`;
+  t+=f.minfree||f.keepdays?`<br>🧹 ניהול מקום: `+(f.minfree?`שומר ${f.minfree}% פנוי`:"")+(f.minfree&&f.keepdays?" · ":"")+(f.keepdays?`מוחק לוגים בני יותר מ-${f.keepdays} ימים`:"")+` <span class="dim">(רק קבצי log_תאריך.csv, הישנים קודם)</span>`
+    :`<br><span style="color:var(--warn)">🧹 ניהול מקום כבוי – כשהכונן יתמלא הלוגר יעבור לכונן הבא ברשימה או ימתין ב-RAM</span>`;
   if(f.flush&&need>capRows*.9)t+=`<br><span style="color:var(--warn)">⚠️ הבאפר יתמלא לפני מועד הכתיבה – הוא ייכתב אוטומטית ב-90%. כדאי להגדיל את הבאפר.</span>`;
-  if(f.flush&&f.flush>3600)t+=`<br><span style="color:var(--warn)">⚠️ בהפסקת חשמל יאבדו עד ${fmtSec(f.flush)} של נתונים</span>`;
+  {const risk=f.flush?Math.min(f.flush,fill):Math.max(iv,0);  // data that lives only in RAM
+   t+=`<br><span style="color:var(${f.flush>3600?"--warn":"--text-dim,inherit"})">⚡ בניתוק חשמל יאבדו עד <b>${f.flush?fmtDur(Math.round(risk)):"שורה אחת"}</b> של נתונים`+(f.flush?` (מה שעוד ב-RAM)`:"")+` · שורה שנחתכה באמצע מתוקנת אוטומטית בהדלקה</span>`}
   $("#lgEst").innerHTML=t}
 function flashBox(id,c){const e=$(id);e.style.setProperty("--fc",c);e.classList.remove("flash");void e.offsetWidth;e.classList.add("flash");setTimeout(()=>e.classList.remove("flash"),450)}
 function renderLogger(lg){if(!lg)return;const prev=S.lg;S.lg=lg;
@@ -1175,14 +1185,20 @@ function renderLogger(lg){if(!lg)return;const prev=S.lg;S.lg=lg;
   $("#lgFile").textContent=lg.file||"-";$("#lgRows").textContent=(lg.rows||0).toLocaleString();$("#lgDrop").textContent=(lg.dropped||0).toLocaleString();
   const st=lg.flushing?["warn","כותב לכונן…"]:lg.waiting?["err","ממתין לכונן"]:lg.en?["ok",lg.flush?"אוגר ב-RAM":"כתיבה ישירה"]:["",lg.ramRows?"כבוי (יש נתונים ב-RAM)":"כבוי"];
   $("#lgState").innerHTML=`<span class="dot ${st[0]}"></span>${st[1]}`;
-  const w=lg.err||(lg.waiting?`🔌 אף כונן מרשימת היעדים לא מחובר – ${lg.ramRows} שורות ממתינות ב-RAM ויישמרו אוטומטית`:"")||(pct>80?"⚠️ הבאפר כמעט מלא":"");
+  $("#lgClean").innerHTML=(lg.cleaning?"מנקה… · ":"")+(lg.cleanFiles?`נמחקו ${lg.cleanFiles} קבצים (${fmtB(lg.cleanBytes)}) מאז אתחול · אחרון: <span class="ltr mono">${esc(lg.cleanLast)}</span> ${fmtTs(lg.cleanTs)}`:"לא נמחק דבר מאז אתחול")+
+    (lg.full&&lg.full.length?`<br><b style="color:var(--err)">💽 מלא: ${lg.full.map(k=>DRV[k].i+" "+DRV[k].n).join(", ")}</b>`:"");
+  const w=(lg.full&&lg.full.length?`💽 ${lg.full.map(k=>DRV[k].n).join(", ")} מלא ואין לוגים ישנים למחוק – `+(lg.target?`כותב ל-${DRV[lg.target].n}`:`הנתונים ממתינים ב-RAM`)+`. פנה מקום או הגדל את "השאר פנוי". `:"")+(lg.err?lg.err+(lg.fails>1?` (ניסיון ${lg.fails}, ממתין בין ניסיונות)`:""):"")||(lg.waiting?`🔌 אף כונן מרשימת היעדים לא מחובר – ${lg.ramRows} שורות ממתינות ב-RAM ויישמרו אוטומטית`:"")||(pct>80?"⚠️ הבאפר כמעט מלא":"");
   $("#lgWarn").textContent=w;$("#lgWarn").classList.toggle("hide",!w);
   if(prev){const a=S.act||{};if(lg.ramTotal>prev.ramTotal){flashBox("#pbSample",a.c_rw||"#8a2bff");flashBox("#pbRam",a.c_rw||"#8a2bff")}
     if(lg.flushes>prev.flushes){flashBox("#pbRam",a.c_rr||"#ff2acf");flashBox("#pbUsb",a.c_uw||"#ff5a00");if(S.page==="logger")loadLogFiles()}}}
-$$(".lgIn").forEach(i=>i.addEventListener("input",()=>lgMarkDirty()));
-$$("#lgPresets .chip").forEach(c=>c.onclick=()=>{const[i,f,k,m]=c.dataset.p.split(",").map(Number);lgFill({intms:i,flush:f,flushkb:k,maxkb:m});lgMarkDirty("● לחץ \"שמור\" להחלה")});
-$("#lgSave").onclick=()=>api("/api/logger",lgForm()).then(lg=>{S.lg=lg;lgReset();renderLogger(lg);toast("הגדרות הלוגר נשמרו ✓","ok")}).catch(e=>toast(e.message,"err"));
+$$(".lgIn").forEach(i=>{i.addEventListener("input",()=>lgMarkDirty(i.tagName==="SELECT"?300:1200));  // typing: wait for a pause
+  i.addEventListener("change",()=>{if(S.lgTimer)lgMarkDirty(100)});                                  // Enter / leaving the field: save now
+  i.addEventListener("keydown",e=>{if(e.key==="Enter")i.blur()})});
+$$("#lgPresets .chip").forEach(c=>c.onclick=()=>{const[i,f,k,m]=c.dataset.p.split(",").map(Number);lgFill({intms:i,flush:f,flushkb:k,maxkb:m});lgMarkDirty(0)});
 $("#lgEn").onchange=e=>api("/api/logger",{en:e.target.checked?1:0}).then(lg=>{renderLogger(lg);toast(e.target.checked?"📝 הלוגר פעיל":"הלוגר נעצר – מה שב-RAM נכתב לכונן","ok")}).catch(x=>toast(x.message,"err"));
+$("#lgCleanNow").onclick=()=>{const lg=S.lg||{};if(!lg.minfree&&!lg.keepdays)return toast("ניהול המקום כבוי – הגדר \"השאר פנוי\" או \"שמור לוגים\" ושמור","warn");
+  if(!confirm(`למחוק קבצי לוג יומיים ישנים (log_תאריך.csv) לפי ההגדרות?\n`+(lg.minfree?`• עד שיהיו ${lg.minfree}% פנויים\n`:"")+(lg.keepdays?`• קבצים בני יותר מ-${lg.keepdays} ימים\n`:"")+`הקובץ החדש ביותר וקבצים אחרים לא נמחקים.`))return;
+  api("/api/logger/cleanup",{}).then(l=>{renderLogger(l);toast("🧹 ניקוי רץ ברקע – מחיקת קובץ גדול לוקחת כמה שניות","ok");setTimeout(()=>{if(S.page==="logger")loadLogFiles()},6000)}).catch(e=>toast(e.message,"err"))};
 $("#lgFlushNow").onclick=()=>{$("#lgFlushNow").disabled=true;api("/api/logger/flush",{}).then(lg=>{renderLogger(lg);toast(lg.done?`💾 נכתב ל-${DRV[lg.lastDrv]?.n||"כונן"} ✓`:"הכתיבה לא הושלמה","ok");loadLogFiles()}).catch(e=>toast(e.message,"err")).finally(()=>$("#lgFlushNow").disabled=false)};
 $("#lgClear").onclick=()=>{if(confirm(`למחוק ${S.lg?.ramRows||0} שורות מה-RAM בלי לשמור אותן?`))api("/api/logger/clear",{}).then(()=>toast("הבאפר נוקה","warn")).catch(e=>toast(e.message,"err"))};
 $("#lgPeek").onclick=async()=>{try{const t=(await (await fetch("/api/logger/buffer?n=300")).text()).trim();const rows=t?t.split("\n").reverse():[];

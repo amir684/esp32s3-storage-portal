@@ -2,11 +2,18 @@
 #include "config.h"
 #include "event_log.h"
 #include "net.h"
+#include "power_guard.h"
 #include "status_led.h"
 #include "storage.h"
 
 #include <Preferences.h>
+#include <algorithm>
+#include <dirent.h>
+#include <errno.h>
+#include <string.h>
+#include <vector>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <sys/time.h>
 #include <time.h>
 #include <esp_timer.h>
@@ -23,7 +30,8 @@ static int s_head = 0, s_count = 0;
 static SemaphoreHandle_t s_histMtx;
 
 // ---------------- config ----------------
-static Config s_cfg = {false, LOG_DEFAULT_INTERVAL * 1000, 60, 0, 256, {Storage::USB, Storage::EMMC, Storage::FLASH}};
+static Config s_cfg = {false, LOG_DEFAULT_INTERVAL * 1000, 60, 0, 256, {Storage::USB, Storage::EMMC, Storage::FLASH},
+                       10, 0};
 
 // slow-changing values, refreshed once per second by tick() and copied into
 // every row (so the fast sampler never touches the temperature sensor / WiFi)
@@ -58,6 +66,22 @@ static uint8_t s_lastDrv = Storage::NONE;
 static uint32_t s_drvRows[Storage::COUNT] = {0};
 static char s_lastErr[64] = "";
 
+// write-failure backoff (no event flood when a drive misbehaves)
+static uint32_t s_fails = 0;        // consecutive failed flushes
+static uint32_t s_retryAt = 0;      // millis() of the next allowed attempt
+static uint32_t s_lastFailLog = 0;  // millis() of the last failure event
+
+// space management
+static bool s_full[Storage::COUNT] = {false};       // drive has no room even after cleanup
+static uint32_t s_spaceChk[Storage::COUNT] = {0};   // millis() of the last free-space check
+static uint32_t s_cleanAt[Storage::COUNT] = {0};    // millis() of the last deletion (free-space cache is stale for ~5 s)
+static uint32_t s_ageChk[Storage::COUNT] = {0};     // millis() of the last keepDays check
+static uint32_t s_cleanFiles = 0;                   // daily files deleted since boot
+static uint64_t s_cleanBytes = 0;
+static char s_cleanLast[40] = "";                   // last deleted file
+static uint32_t s_cleanLastTs = 0;
+static volatile bool s_cleanReq = false;
+
 static uint32_t histCap() { return psramFound() ? HISTORY_POINTS : 120; }
 static uint32_t nowTs() { return Net::timeSynced() ? (uint32_t)time(nullptr) : millis() / 1000; }
 
@@ -81,10 +105,189 @@ static bool allocBuffer(uint32_t kb) {
 // ---------------------------------------------------------------------------
 //  RAM -> drive
 // ---------------------------------------------------------------------------
+// first mounted drive in the order that is not full
 uint8_t target() {
   for (uint8_t i = 0; i < 3; i++) {
     uint8_t d = s_cfg.order[i];
-    if (d < Storage::COUNT && Storage::mounted(d)) return d;
+    if (d < Storage::COUNT && Storage::mounted(d) && !s_full[d]) return d;
+  }
+  return Storage::NONE;
+}
+
+static bool anyMounted() {
+  for (uint8_t i = 0; i < 3; i++) {
+    uint8_t d = s_cfg.order[i];
+    if (d < Storage::COUNT && Storage::mounted(d)) return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+//  Space management: delete the oldest daily files (/logs/log_YYYY-MM-DD.csv)
+//  when free space drops below minFreePct, or when older than keepDays.
+//  Never touches other files, and never the newest daily file.
+// ---------------------------------------------------------------------------
+static bool isDailyLog(const char *n) {
+  return strlen(n) == 18 && !strncmp(n, "log_", 4) && n[8] == '-' && n[11] == '-' && !strcmp(n + 14, ".csv");
+}
+
+// returns the estimated free bytes after cleanup
+static uint64_t cleanup(uint8_t drv, uint64_t freeB, uint64_t want, bool byAge) {
+  String dir = Storage::realPath(drv, LOG_DIR);
+  DIR *dp = opendir(dir.c_str());
+  if (!dp) return freeB;
+  std::vector<String> files;
+  struct dirent *e;
+  while ((e = readdir(dp)) != nullptr)
+    if (e->d_type != DT_DIR && isDailyLog(e->d_name)) files.push_back(e->d_name);
+  closedir(dp);
+  if (files.size() < 2) return freeB;  // keep the newest file no matter what
+  std::sort(files.begin(), files.end());  // YYYY-MM-DD sorts by date
+
+  char cutoff[11] = "";  // daily files before this date are expired
+  if (byAge) {
+    time_t lim = time(nullptr) - (time_t)s_cfg.keepDays * 86400;
+    struct tm t;
+    localtime_r(&lim, &t);
+    strftime(cutoff, sizeof(cutoff), "%Y-%m-%d", &t);
+  }
+  for (size_t i = 0; i + 1 < files.size(); i++) {
+    const String &n = files[i];
+    bool expired = cutoff[0] && strncmp(n.c_str() + 4, cutoff, 10) < 0;
+    bool needRoom = s_cfg.minFreePct && freeB < want;
+    if (!expired && !needRoom) break;  // sorted: nothing older is left to delete
+    String p = dir + "/" + n;
+    struct stat st;
+    uint64_t sz = stat(p.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
+    uint32_t t0 = millis();
+    if (unlink(p.c_str()) != 0) {
+      EventLog::add(3, "Logger: could not delete old log %s on %s", n.c_str(), Storage::key(drv));
+      break;
+    }
+    freeB += sz;
+    s_cleanFiles++;
+    s_cleanBytes += sz;
+    strlcpy(s_cleanLast, n.c_str(), sizeof(s_cleanLast));
+    s_cleanLastTs = nowTs();
+    s_cleanAt[drv] = millis();
+    EventLog::add(2, "Logger: deleted old log %s (%.1f MB, %s) on %s in %lu ms", n.c_str(), sz / 1048576.0,
+                  expired ? "older than keep-days" : "low free space", Storage::key(drv),
+                  (unsigned long)(millis() - t0));
+  }
+  Storage::markDirty(drv);
+  return freeB;
+}
+
+// make sure drv has room for a flush of n bytes; false = drive full (even after cleanup)
+static bool ensureSpace(uint8_t drv, size_t n, bool force) {
+  uint32_t now = millis();
+  // the cached free-space value lags ~5 s after a deletion - don't delete again on stale numbers
+  if (!force && s_cleanAt[drv] && now - s_cleanAt[drv] < 15000) return true;
+  bool ageDue = s_cfg.keepDays && Net::timeSynced() && (!s_ageChk[drv] || now - s_ageChk[drv] > 3600000UL);
+  if (!force && !ageDue) {
+    if (s_full[drv]) {
+      if (now - s_spaceChk[drv] < 30000) return false;  // re-check a full drive every 30 s
+    } else if (s_spaceChk[drv] && now - s_spaceChk[drv] < 2000) {
+      return true;  // checked recently
+    }
+  }
+  s_spaceChk[drv] = now;
+
+  uint64_t t, f;
+  Storage::space(drv, t, f);
+  if (!t) return true;  // size unknown - just try
+  uint64_t floorB = (uint64_t)n * 2 + 64 * 1024;            // always room for this flush with margin
+  uint64_t want = max(floorB, t * s_cfg.minFreePct / 100);  // the configured reserve
+  if (ageDue || force) s_ageChk[drv] = now;
+  if (f < want || ageDue || force) f = cleanup(drv, f, want, s_cfg.keepDays && Net::timeSynced());
+
+  bool ok = f >= floorB;
+  if (!ok && !s_full[drv])
+    EventLog::add(3, "Logger: %s is full (%.1f MB free, no old daily logs left to delete) - using the next drive",
+                  Storage::key(drv), f / 1048576.0);
+  else if (ok && s_full[drv])
+    EventLog::add(1, "Logger: %s has free space again (%.1f MB)", Storage::key(drv), f / 1048576.0);
+  s_full[drv] = !ok;
+  return ok;
+}
+
+// ---------------------------------------------------------------------------
+//  Power-loss repair: a cut in the middle of a write can leave half a row at the
+//  end of the newest daily file. Once per drive per boot: cut the file back to
+//  its last complete row, and after an unclean shutdown report the last saved row.
+// ---------------------------------------------------------------------------
+static bool s_tailChecked[Storage::COUNT] = {false};
+static bool s_lastRowReported = false;
+
+static void checkNewestFile(uint8_t drv) {
+  s_tailChecked[drv] = true;
+  String dir = Storage::realPath(drv, LOG_DIR);
+  DIR *dp = opendir(dir.c_str());
+  if (!dp) return;
+  String newest;
+  struct dirent *e;
+  while ((e = readdir(dp)) != nullptr)
+    if (e->d_type != DT_DIR && isDailyLog(e->d_name) && newest < e->d_name) newest = e->d_name;
+  closedir(dp);
+  if (!newest.length()) return;
+
+  String p = dir + "/" + newest;
+  struct stat st;
+  if (stat(p.c_str(), &st) != 0 || st.st_size <= 0) return;
+  size_t size = st.st_size;
+  size_t chunk = min<size_t>(size, 1024);
+  char buf[1025];
+  FILE *f = fopen(p.c_str(), "r");
+  if (!f) return;
+  size_t got = (fseek(f, size - chunk, SEEK_SET) == 0) ? fread(buf, 1, chunk, f) : 0;
+  fclose(f);
+  if (!got) return;
+  buf[got] = 0;
+
+  int lastNl = -1;  // last '\n' in the tail
+  for (int i = (int)got - 1; i >= 0; i--)
+    if (buf[i] == '\n') {
+      lastNl = i;
+      break;
+    }
+  if (lastNl >= 0 && lastNl != (int)got - 1) {  // ends with a partial row -> cut it off
+    size_t keep = size - got + lastNl + 1;
+    unsigned cut = (unsigned)(size - keep);
+    if (truncate(p.c_str(), keep) == 0) {
+      EventLog::add(2, "Logger: %s on %s ended with a cut row (%u bytes, power loss during a write) - removed",
+                    newest.c_str(), Storage::key(drv), cut);
+    } else {  // can't truncate: at least end the broken row so new rows start on their own line
+      FILE *a = fopen(p.c_str(), "a");
+      if (a) {
+        fputc('\n', a);
+        fclose(a);
+      }
+      EventLog::add(2, "Logger: %s on %s ended with a cut row (%u bytes) - closed with a newline", newest.c_str(),
+                    Storage::key(drv), cut);
+    }
+    got = lastNl + 1;
+    buf[got] = 0;
+  }
+
+  if (PowerGuard::uncleanBoot() && !s_lastRowReported && got > 1) {
+    // start of the last complete row = its timestamp
+    int start = (int)got - 2;
+    while (start > 0 && buf[start - 1] != '\n') start--;
+    char ts[24];
+    strlcpy(ts, buf + start, sizeof(ts));
+    char *comma = strchr(ts, ',');
+    if (comma) *comma = 0;
+    s_lastRowReported = true;
+    EventLog::add(2, "Logger: last row saved before the %s: %s (%s on %s)", PowerGuard::lastEnd(), ts,
+                  newest.c_str(), Storage::key(drv));
+  }
+}
+
+// first drive in the order that is mounted and has room (runs cleanup as needed)
+static uint8_t pickDrive(size_t n) {
+  for (uint8_t i = 0; i < 3; i++) {
+    uint8_t d = s_cfg.order[i];
+    if (d < Storage::COUNT && Storage::mounted(d) && ensureSpace(d, n, false)) return d;
   }
   return Storage::NONE;
 }
@@ -106,8 +309,11 @@ static FILE *openDay(uint8_t drv, const char *day /* "YYYY-MM-DD" or "" */) {
 }
 
 static void doFlush() {
-  uint8_t drv = target();
-  if (drv == Storage::NONE) return;
+  uint8_t drv = pickDrive(s_len);
+  if (drv == Storage::NONE) {  // every mounted target is full - rows wait in RAM
+    if (anyMounted()) strlcpy(s_lastErr, "all target drives are full - data kept in RAM", sizeof(s_lastErr));
+    return;
+  }
 
   // 1) snapshot the buffer (RAM read)
   xSemaphoreTake(s_bufMtx, portMAX_DELAY);
@@ -132,6 +338,7 @@ static void doFlush() {
   uint32_t t0 = millis();
   mkdir(Storage::realPath(drv, LOG_DIR).c_str(), 0775);
   bool ok = true;
+  int err = 0;
   FILE *f = nullptr;
   char curDay[11] = "#";
   size_t pos = 0;
@@ -149,15 +356,22 @@ static void doFlush() {
       f = openDay(drv, day);
       strlcpy(curDay, day, sizeof(curDay));
       if (!f) {
+        err = errno;
         ok = false;
         break;
       }
     }
-    if (fwrite(line, 1, lineLen, f) != lineLen) ok = false;
+    if (fwrite(line, 1, lineLen, f) != lineLen) {
+      err = errno;
+      ok = false;
+    }
     pos += lineLen;
     if ((pos & 0x3FFF) < lineLen) StatusLed::ramActivity(false);  // keep the RAM-read colour alive on big flushes
   }
-  if (f) fclose(f);
+  if (f && fclose(f) != 0 && ok) {  // buffered data is written on close
+    err = errno;
+    ok = false;
+  }
   free(snap);
 
   // 3) remove the written part from RAM (rows added meanwhile stay)
@@ -180,6 +394,9 @@ static void doFlush() {
     s_usbRows += rows;
     s_usbBytes += n;
     s_lastErr[0] = 0;
+    if (s_fails) EventLog::add(1, "Logger: writing to %s works again (after %lu failed attempts)", Storage::key(drv),
+                               (unsigned long)s_fails);
+    s_fails = 0;
     if (s_lastDrv != drv && s_lastDrv != Storage::NONE)
       EventLog::add(2, "Logger: writing to %s now (was %s)", Storage::key(drv), Storage::key(s_lastDrv));
     s_lastDrv = drv;
@@ -189,14 +406,30 @@ static void doFlush() {
     if (rows > 1) EventLog::add(0, "Logger: RAM -> %s %lu rows (%.1f KB) in %lu ms", Storage::key(drv),
                                 (unsigned long)rows, n / 1024.0f, (unsigned long)s_lastFlushDur);
   } else {
-    snprintf(s_lastErr, sizeof(s_lastErr), "write to %s failed - data kept in RAM", Storage::key(drv));
-    EventLog::add(3, "Logger: %s", s_lastErr);
+    bool full = err == ENOSPC;
+    snprintf(s_lastErr, sizeof(s_lastErr), "%s %s - data kept in RAM", full ? "no space on" : "write failed on",
+             Storage::key(drv));
+    if (full) {  // free-space cache said OK but the drive is full: force a cleanup on the next try
+      Storage::markDirty(drv);
+      s_spaceChk[drv] = 0;
+      s_cleanAt[drv] = 0;
+    }
+    s_fails++;
+    // retry after 1, 2, 4 ... 60 s instead of every 500 ms
+    uint32_t backoff = min<uint32_t>(1000UL << min<uint32_t>(s_fails - 1, 6), 60000UL);
+    s_retryAt = millis() + backoff;
+    if (s_fails == 1 || millis() - s_lastFailLog > 600000UL) {  // first failure, then a reminder every 10 min
+      s_lastFailLog = millis();
+      EventLog::add(3, "Logger: %s (%s, attempt %lu, next try in %lus)", s_lastErr, strerror(err),
+                    (unsigned long)s_fails, (unsigned long)(backoff / 1000));
+    }
   }
 }
 
 static bool flushDue() {
   if (s_len == 0) return false;
   if (s_flushReq) return true;
+  if (s_fails && (int32_t)(millis() - s_retryAt) < 0) return false;  // backing off after a failure
   if (s_cfg.flushSec == 0) return true;  // direct mode
   if (millis() - s_lastFlushMs >= s_cfg.flushSec * 1000UL) return true;
   if (s_cfg.flushKB && s_len >= (size_t)s_cfg.flushKB * 1024) return true;
@@ -207,14 +440,26 @@ static bool flushDue() {
 static void loggerTask(void *) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
+    // once per drive per boot, before the first write: repair a row cut by a power loss
+    for (uint8_t i = 0; i < 3; i++) {
+      uint8_t d = s_cfg.order[i];
+      if (d < Storage::COUNT && !s_tailChecked[d] && Storage::mounted(d)) checkNewestFile(d);
+    }
+    if (s_cleanReq) {  // "clean now" from the portal: every mounted drive in the order
+      s_cleanReq = false;
+      for (uint8_t i = 0; i < 3; i++) {
+        uint8_t d = s_cfg.order[i];
+        if (d < Storage::COUNT && Storage::mounted(d)) ensureSpace(d, s_len, true);
+      }
+    }
     bool wasReq = s_flushReq;
-    if (flushDue() && target() != Storage::NONE) {
+    if (flushDue() && anyMounted()) {
       s_flushReq = false;
       doFlush();
     } else if (wasReq && s_len == 0) {
       s_flushReq = false;
       s_lastFlushMs = millis();
-    } else if (wasReq && target() == Storage::NONE) {
+    } else if (wasReq && !anyMounted()) {
       s_flushReq = false;  // nothing we can do now - data stays in RAM
     } else {
       continue;
@@ -325,6 +570,8 @@ void begin() {
   s_cfg.flushKB = p.getUInt("flushkb", 0);
   s_cfg.maxKB = p.getUInt("maxkb", 256);
   String ord = p.getString("order", "usb,emmc,flash");
+  s_cfg.minFreePct = p.getUChar("minfree", 10);
+  s_cfg.keepDays = p.getUShort("keepdays", 0);
   p.end();
   for (uint8_t i = 0; i < 3; i++) s_cfg.order[i] = Storage::NONE;
   {
@@ -431,6 +678,13 @@ void configure(const Config &in) {
   c.flushSec = constrain(c.flushSec, 0UL, 86400UL);
   c.maxKB = constrain(c.maxKB, 8UL, psramFound() ? (unsigned long)LOG_MAX_BUF_KB : 32UL);
   if (c.flushKB >= c.maxKB) c.flushKB = c.maxKB * 3 / 4;
+  c.minFreePct = min<uint8_t>(c.minFreePct, 50);
+  c.keepDays = min<uint16_t>(c.keepDays, 3650);
+  if (c.minFreePct != s_cfg.minFreePct || c.keepDays != s_cfg.keepDays) {
+    EventLog::add(1, "Logger space management: keep %u%% free, keep days %u%s", c.minFreePct, c.keepDays,
+                  c.keepDays ? "" : " (forever)");
+    for (uint8_t i = 0; i < Storage::COUNT; i++) s_spaceChk[i] = s_ageChk[i] = s_cleanAt[i] = 0;  // apply now
+  }
 
   if (c.en != s_cfg.en) EventLog::add(1, "Data logger %s", c.en ? "started" : "stopped");
   if (c.maxKB != s_cfg.maxKB) {
@@ -458,6 +712,8 @@ void configure(const Config &in) {
   for (uint8_t i = 0; i < 3; i++)
     if (c.order[i] < Storage::COUNT) ord += String(ord.length() ? "," : "") + Storage::key(c.order[i]);
   p.putString("order", ord);
+  p.putUChar("minfree", c.minFreePct);
+  p.putUShort("keepdays", c.keepDays);
   p.end();
   xTaskNotifyGive(s_task);
 }
@@ -470,6 +726,11 @@ bool flushNow(bool wait, uint32_t timeoutMs) {
   if (!wait) return true;
   bool done = xSemaphoreTake(s_flushDone, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
   return done && s_len == 0;
+}
+
+void cleanupNow() {
+  s_cleanReq = true;
+  if (s_task) xTaskNotifyGive(s_task);
 }
 
 void clearBuffer() {
@@ -535,6 +796,18 @@ void statusToJson(JsonObject o) {
   JsonObject dr = o["drvRows"].to<JsonObject>();
   for (uint8_t i = 0; i < Storage::COUNT; i++) dr[Storage::key(i)] = s_drvRows[i];
   if (s_lastErr[0]) o["err"] = s_lastErr;
+  o["fails"] = s_fails;
+  // space management
+  o["minfree"] = s_cfg.minFreePct;
+  o["keepdays"] = s_cfg.keepDays;
+  JsonArray full = o["full"].to<JsonArray>();
+  for (uint8_t i = 0; i < Storage::COUNT; i++)
+    if (s_full[i]) full.add(Storage::key(i));
+  o["cleanFiles"] = s_cleanFiles;
+  o["cleanBytes"] = s_cleanBytes;
+  o["cleanLast"] = s_cleanLast;
+  o["cleanTs"] = s_cleanLastTs;
+  o["cleaning"] = (bool)s_cleanReq;
 }
 
 }  // namespace DataLogger

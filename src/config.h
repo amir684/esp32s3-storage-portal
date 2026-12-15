@@ -43,7 +43,7 @@
 #endif
 
 // ---- Misc ----
-#define FW_VERSION "2.2.3"
+#define FW_VERSION "2.4.0"
 #define EVENT_LOG_SIZE       60
 #ifndef EVENT_LOG_FILE_MAX                             // events.log rotates to .old at this size,
 #define EVENT_LOG_FILE_MAX   (512 * 1024)              // so it needs 2x this on the internal flash
