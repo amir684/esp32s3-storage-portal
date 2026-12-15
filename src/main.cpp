@@ -74,6 +74,11 @@ void setup() {
   Serial.printf("Chip %s rev%d, %d MHz, flash %u MB, PSRAM %u MB\n", ESP.getChipModel(), ESP.getChipRevision(),
                 ESP.getCpuFreqMHz(), ESP.getFlashChipSize() >> 20, ESP.getPsramSize() >> 20);
 
+  // Time zone before the first log line: after a software restart the clock is
+  // still valid, and without this the log shows UTC until WiFi connects.
+  setenv("TZ", TZ_INFO, 1);
+  tzset();
+
   EventLog::begin();
   EventLog::add(0, "Booting firmware v%s", FW_VERSION);
   if (!psramFound()) EventLog::add(2, "PSRAM not found - check board_build.arduino.memory_type");

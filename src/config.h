@@ -31,7 +31,7 @@
 #define HOSTNAME             "esp-usb"                 // -> http://esp-usb.local
 #define AP_SSID              "ESP32-USB-Portal"
 #define AP_PASS              "12345678"                // min 8 chars, "" = open
-#define STA_CONNECT_TIMEOUT  15000                     // ms before falling back to AP
+#define STA_CONNECT_TIMEOUT  25000                     // ms before falling back to AP
 #define TZ_INFO              "IST-2IDT,M3.4.4/26,M10.5.0"   // Israel
 
 // ---- Data logger ----
@@ -43,7 +43,7 @@
 #endif
 
 // ---- Misc ----
-#define FW_VERSION "2.2.2"
+#define FW_VERSION "2.2.3"
 #define EVENT_LOG_SIZE       60
 #ifndef EVENT_LOG_FILE_MAX                             // events.log rotates to .old at this size,
 #define EVENT_LOG_FILE_MAX   (512 * 1024)              // so it needs 2x this on the internal flash

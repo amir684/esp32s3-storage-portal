@@ -200,6 +200,23 @@ drive management, a dashboard, a data logger, and a WS2812 LED that reacts to th
    - `GET /api/emmc/extcsd`: hex dump of all 512 bytes (download). Byte offsets were written from the JEDEC 5.1 spec from
      memory - if a value looks wrong on a real chip, compare with the dump.
 
+15. **v2.2.3: WiFi robustness** (`src/net.cpp`).
+   - Symptom: "the board turns WiFi off after a while". The persistent log showed the boot connect often failing within
+     15s although RSSI was -65dBm → setup AP → STA connects 90s-5min later → the setup AP is closed on purpose.
+     In AP+STA mode the library's auto-reconnect rescans back-to-back, which keeps taking the radio off the AP channel.
+   - Fix: STA disconnect reason captured in a `WiFi.onEvent` handler and logged from `Net::loop()` ("connection lost",
+     "still not connected: REASON (n attempts)", "reconnected after Ns"); `ASSOC_LEAVE` (our own disconnects) ignored.
+     Auto-reconnect is off while the setup AP is open (one attempt per 30s, none while an AP client is connected) and
+     back on when the AP closes. New: STA link down > 60s → the setup AP opens (before, the board stayed unreachable).
+     `STA_CONNECT_TIMEOUT` 15s → 25s. `TZ` is set at the top of `setup()` (log showed UTC after a software restart).
+   - Built and flashed by the user (Super Mini, 2026-12-11). First boot log: `failed after 25s: AUTH_EXPIRE` → setup AP →
+     reconnected at 146s (4th 30s retry), AP closed. So the new logging and retry path work on hardware.
+   - Open question: why authentication times out (AUTH_EXPIRE) although RSSI is -57..-64dBm. Hypotheses, not verified:
+     weak/distorted transmit on the Super Mini (small antenna, 3.3V sag during TX) or the router. Next experiment
+     proposed: lower TX power (`WiFi.setTxPower`) and compare the boot connect time.
+   - The log can be read from the PC: `http://<ip>/api/file?drv=flash&path=/system/events.log` (mDNS did not resolve
+     from this PC at the time; the IP 192.168.1.202 worked).
+
 ## eMMC hardware insights (from tests with the user)
 - v2.1.0 tested on hardware ✓: PC mode (eMMC as a USB drive in Windows) works very well; the user's reaction: "מדהים".
   The user first didn't find the page - the board serves the new page; a browser cache can hide it (Ctrl+F5 / `#pc`).
